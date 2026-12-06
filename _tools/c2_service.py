@@ -244,6 +244,10 @@ def cmd_start(site="route1rumble", port="8080"):
         print("    " + u)
     print(f"  Log:     {LOG}")
     print("  Stop after the event:  c2-results stop")
+    if OS == "linux" and not DRY:
+        r = run(["loginctl", "show-user", os.environ.get("USER", ""), "--property=Linger"])
+        if "Linger=yes" not in (r.stdout or ""):
+            print("  Linux: to keep it running after you log out, run once:  loginctl enable-linger $USER")
 
 
 def cmd_stop():
