@@ -325,6 +325,7 @@ def main():
     c2 = C2(a.c2)
     while True:
         try:
+            c2.req("GET", "/api/auth/status", auth=False)
             ok = c2.authorized()
             break
         except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
