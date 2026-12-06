@@ -133,10 +133,21 @@ def find_token(obj):
     return None
 
 
-score_cache = {}  # match id -> (updatedAt, result or None)
+score_cache = {}  # match id -> (updatedAt, result or None); a score is re-read only when C2's match updatedAt changes
 
 
-def build(c2):
+def seed_cache():
+    """Reuse scores already published (data.json keeps each match's updatedAt as "u"),
+    so a restart doesn't re-read every scored match from C2."""
+    try:
+        old = json.loads((SITE / "data.json").read_text()).get("scores", {})
+    except (OSError, ValueError):
+        return {}
+    return {name: v for name, v in old.items() if isinstance(v, dict) and v.get("u")}
+
+
+def build(c2, seeded=None):
+    seeded = seeded or {}
     fields = {f["id"]: f for f in c2.get("/api/fields") or []}
     matches = [m for m in (c2.get("/api/matches") or []) if not m.get("deletedAt")]
     scores = {}
@@ -147,8 +158,12 @@ def build(c2):
             continue
         key = m.get("updatedAt")
         cached = score_cache.get(m["id"])
+        prev = seeded.get(m["name"])
         if cached and cached[0] == key:
             res = cached[1]
+        elif prev and prev.get("u") == key:
+            res = prev
+            score_cache[m["id"]] = (key, res)
         else:
             try:
                 s = c2.get(f"/api/matches/{m['id']}/score") or {}
@@ -160,7 +175,7 @@ def build(c2):
             if s.get("isCommitted") and not s.get("hidden") and not s.get("isHidden"):
                 by = {x.get("group"): x.get("score") for x in s.get("scores") or []}
                 if "Red" in by and "Blue" in by:
-                    res = {"r": by["Red"], "b": by["Blue"]}
+                    res = {"r": by["Red"], "b": by["Blue"], "u": key}
             score_cache[m["id"]] = (key, res)
         if res:
             scores[m["name"]] = res
@@ -230,7 +245,7 @@ def git(*args):
     return subprocess.run(["git", "-C", str(REPO), *args], capture_output=True, text=True)
 
 
-PENDING = {"push": False}
+PENDING = {"push": False, "what": ""}
 
 
 def publish(payload, dry):
@@ -245,18 +260,26 @@ def publish(payload, dry):
     changed = not (old and {k: v for k, v in old.items() if k != "updated"} == payload)
     n = len(payload["scores"])
     if changed:
+        was = (old or {}).get("scores", {})
+        new = [k for k in payload["scores"] if k not in was]
+        rb = lambda v: (v.get("r"), v.get("b")) if isinstance(v, dict) else v
+        upd = [k for k in payload["scores"] if k in was and rb(was[k]) != rb(payload["scores"][k])]
+        gone = [k for k in was if k not in payload["scores"]]
+        parts = ([f"new {', '.join(new)}"] if new else []) + ([f"updated {', '.join(upd)}"] if upd else []) \
+            + ([f"removed {', '.join(gone)}"] if gone else [])
+        PENDING["what"] = "; ".join(parts) or ("score metadata" if was != payload["scores"] else "rankings/teams only")
         doc = {"updated": datetime.now(timezone.utc).isoformat(timespec="seconds"), **payload}
         OUT.write_text(json.dumps(doc, separators=(",", ":")))
         PENDING["push"] = True
     if not PENDING["push"]:
         return False
     if dry:
-        log(f"Wrote data.json ({n} scored matches), dry run, not pushed")
+        log(f"Wrote data.json ({PENDING['what']}), dry run, not pushed")
         PENDING["push"] = False
         return True
     git("pull", "-q", "--rebase", "--autostash")
     git("add", str(OUT.relative_to(REPO)))
-    c = git("commit", "-q", "-m", f"{SITE.name} scores: {n} matches")
+    c = git("commit", "-q", "-m", f"{SITE.name}: {PENDING['what']} ({n} scored)")
     out = c.stdout + c.stderr
     if c.returncode != 0 and "nothing to commit" not in out and "no changes added" not in out:
         log("git commit failed: " + (c.stderr or c.stdout).strip().splitlines()[-1][:160])
@@ -266,7 +289,7 @@ def publish(payload, dry):
         log("Saved locally; git push failed (no internet?). Will retry next check. " + (p.stderr.strip().splitlines() or [""])[0][:120])
         return True
     PENDING["push"] = False
-    log(f"Published {n} scored matches. Live in about a minute.")
+    log(f"Published: {PENDING['what']}. Live in about a minute.")
     return True
 
 
@@ -325,7 +348,10 @@ def main():
     c2 = C2(a.c2)
     while True:
         try:
-            c2.req("GET", "/api/auth/status", auth=False)
+            try:
+                c2.req("GET", "/api/auth/status", auth=False)
+            except urllib.error.HTTPError:
+                pass  # C2 answered, so it's up
             ok = c2.authorized()
             break
         except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
@@ -341,9 +367,10 @@ def main():
     if a.serve:
         serve(SITE, a.serve)
     log(f"Watching {a.c2} every {a.interval}s. Ctrl-C to stop.")
+    seeded = seed_cache()
     while True:
         try:
-            if not publish(build(c2), a.dry_run):
+            if not publish(build(c2, seeded), a.dry_run):
                 log("No new committed scores.")
         except urllib.error.HTTPError as e:
             if e.code in (401, 403):
