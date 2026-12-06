@@ -24,7 +24,7 @@ Options:
   --site DIR       event folder under the repo root (default route1rumble)
   --export-schedule  write DIR/schedule.js from C2's current schedule and exit
   --once           publish one time and exit
-  --interval N     seconds between checks (default 60)
+  --interval N     seconds between checks (default 120)
   --dry-run        write data.json but do not commit or push
   --c2 URL         C2 address (default http://localhost:53243)
 """
@@ -259,7 +259,7 @@ def publish(payload, dry):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--c2", default="http://localhost:53243")
-    ap.add_argument("--interval", type=int, default=60)
+    ap.add_argument("--interval", type=int, default=120)
     ap.add_argument("--once", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--site", default="route1rumble")
