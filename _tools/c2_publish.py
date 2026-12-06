@@ -27,6 +27,10 @@ Options:
   --interval N     seconds between checks (default 120)
   --dry-run        write data.json but do not commit or push
   --c2 URL         C2 address (default http://localhost:53243)
+  --serve PORT     also serve the event folder to the tournament network, e.g.
+                   --serve 8080 -> http://<mac-ip>:8080/announcer.html (works
+                   with no internet; data.json is refreshed locally every check
+                   and pushed when internet is available)
 """
 import argparse
 import json
@@ -226,7 +230,11 @@ def git(*args):
     return subprocess.run(["git", "-C", str(REPO), *args], capture_output=True, text=True)
 
 
+PENDING = {"push": False}
+
+
 def publish(payload, dry):
+    """Write data.json when it changed; push it unless dry. Retries a failed push next cycle."""
     OUT = SITE / "data.json"
     old = None
     if OUT.exists():
@@ -234,26 +242,68 @@ def publish(payload, dry):
             old = json.loads(OUT.read_text())
         except ValueError:
             pass
-    if old and {k: v for k, v in old.items() if k != "updated"} == payload:
-        return False
-    doc = {"updated": datetime.now(timezone.utc).isoformat(timespec="seconds"), **payload}
-    OUT.write_text(json.dumps(doc, separators=(",", ":")))
+    changed = not (old and {k: v for k, v in old.items() if k != "updated"} == payload)
     n = len(payload["scores"])
+    if changed:
+        doc = {"updated": datetime.now(timezone.utc).isoformat(timespec="seconds"), **payload}
+        OUT.write_text(json.dumps(doc, separators=(",", ":")))
+        PENDING["push"] = True
+    if not PENDING["push"]:
+        return False
     if dry:
         log(f"Wrote data.json ({n} scored matches), dry run, not pushed")
+        PENDING["push"] = False
         return True
     git("pull", "-q", "--rebase", "--autostash")
     git("add", str(OUT.relative_to(REPO)))
-    c = git("commit", "-q", "-m", f"Route 1 Rumble scores: {n} matches")
-    if c.returncode != 0 and "nothing to commit" not in (c.stdout + c.stderr):
-        log("git commit failed: " + (c.stderr or c.stdout).strip())
-        return False
+    c = git("commit", "-q", "-m", f"{SITE.name} scores: {n} matches")
+    out = c.stdout + c.stderr
+    if c.returncode != 0 and "nothing to commit" not in out and "no changes added" not in out:
+        log("git commit failed: " + (c.stderr or c.stdout).strip().splitlines()[-1][:160])
+        return True
     p = git("push", "-q")
     if p.returncode != 0:
-        log("git push failed: " + p.stderr.strip())
-        return False
+        log("Saved locally; git push failed (no internet?). Will retry next check. " + (p.stderr.strip().splitlines() or [""])[0][:120])
+        return True
+    PENDING["push"] = False
     log(f"Published {n} scored matches. Live in about a minute.")
     return True
+
+
+def serve(site, port):
+    """Serve the event folder on the tournament network so devices without internet can use it."""
+    import functools
+    import socket
+    import threading
+    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+    class Quiet(SimpleHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def end_headers(self):
+            self.send_header("Cache-Control", "no-store")
+            super().end_headers()
+
+    httpd = ThreadingHTTPServer(("0.0.0.0", port), functools.partial(Quiet, directory=str(site)))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    ips = set()
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("10.255.255.255", 1))
+        ips.add(s.getsockname()[0])
+        s.close()
+    except OSError:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ips.add(info[4][0])
+    except OSError:
+        pass
+    ips.discard("127.0.0.1")
+    log(f"Serving {site.name} on the local network (no internet needed):")
+    for ip in sorted(ips) or ["<this Mac's IP>"]:
+        print(f"    http://{ip}:{port}/announcer.html   http://{ip}:{port}/", flush=True)
 
 
 def main():
@@ -266,6 +316,7 @@ def main():
     ap.add_argument("--export-schedule", action="store_true")
     ap.add_argument("--title", help="heading for --export-schedule (default: C2 event name)")
     ap.add_argument("--sub", help="subheading for --export-schedule")
+    ap.add_argument("--serve", type=int, metavar="PORT", help="also serve the event folder on the local network")
     a = ap.parse_args()
     global SITE
     SITE = REPO / a.site
@@ -279,6 +330,8 @@ def main():
         return
     if not (SITE / "schedule.js").exists():
         raise SystemExit(f"{a.site}/schedule.js not found. Run with --export-schedule first.")
+    if a.serve:
+        serve(SITE, a.serve)
     log(f"Watching {a.c2} every {a.interval}s. Ctrl-C to stop.")
     while True:
         try:
