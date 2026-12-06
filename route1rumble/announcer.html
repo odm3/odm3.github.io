@@ -53,9 +53,9 @@ button:disabled{opacity:.35;cursor:default}
 .res .rr{color:var(--red)}
 .res .bb{color:var(--blue)}
 .small{color:var(--mute);font-size:15px}
-.od{display:grid;grid-template-columns:3.4em 5.6em 7.2em minmax(0,1fr) minmax(0,1fr);gap:4px 12px;align-items:baseline;padding:8px 0;border-top:1px solid var(--rule);font-variant-numeric:tabular-nums}
+.od{display:grid;grid-template-columns:max-content 5.6em 7.2em minmax(0,1fr) minmax(0,1fr);gap:4px 12px;align-items:baseline;padding:8px 0;border-top:1px solid var(--rule);font-variant-numeric:tabular-nums}
 .od:first-of-type{border-top:0}
-.od b{font-weight:800;font-size:19px}
+.od b{font-weight:800;font-size:19px;white-space:nowrap}
 .od .rt{color:var(--red);font-weight:600}
 .od .bt{color:var(--blue);font-weight:600}
 .al>div{display:grid;gap:10px}
@@ -94,8 +94,8 @@ button#follow[aria-pressed=true]::before{content:"";display:inline-block;width:9
 <div class="now" id="now" aria-label="Matches on the fields now"></div>
 <div class="mh"><div class="mname"><mark id="mn"></mark></div><div class="meta" id="meta"></div><div class="status" id="st"></div></div>
 <div class="alls">
-<section class="al r"><h2>Red alliance <b id="rs"></b></h2><div id="red"></div></section>
-<section class="al b"><h2>Blue alliance <b id="bs"></b></h2><div id="blue"></div></section>
+<section class="al r"><h2><span>Red alliance<span id="rseed"></span></span> <b id="rs"></b></h2><div id="red"></div></section>
+<section class="al b"><h2><span>Blue alliance<span id="bseed"></span></span> <b id="bs"></b></h2><div id="blue"></div></section>
 </div>
 <div class="low">
 <div class="box"><h3>Last result</h3><div id="last"></div></div>
@@ -123,12 +123,14 @@ const L=list();if(!L.length)return;
 if(!L.includes(cur))cur=L.find(i=>i>=cur)??L[0];
 const m=M[cur],s=sc(m.id),pos=L.indexOf(cur);
 $("mn").textContent=m.id;
-$("meta").innerHTML=`${esc(FIELDS[m.f])} <span>· ${esc(m.time)}</span>`;
+$("meta").innerHTML=`${esc(FIELDS[m.f]||"")}${m.elim?` <span>· ${esc(RL[m.round]||m.round)}</span>`:""}${m.time?` <span>· ${esc(m.time)}</span>`:""}`;
+$("rseed").textContent=m.elim&&m.rs?` · Seed ${m.rs}`:"";$("bseed").textContent=m.elim&&m.bs?` · Seed ${m.bs}`:"";
 const lv=liveFor(m.id);
 $("st").textContent=lv?{running:"On the field now",queued:"Queued on the field",done:"Just finished"}[lv.state]:(s?"Scored":"Not scored yet");
 paintNow();
-$("red").innerHTML=m.red.map(card).join("");
-$("blue").innerHTML=m.blue.map(card).join("");
+const tbd=`<div class="tm"><div class="nm">To be decided</div><div class="org">Filled in when the earlier round finishes</div></div>`;
+$("red").innerHTML=m.red.length?m.red.map(card).join(""):tbd;
+$("blue").innerHTML=m.blue.length?m.blue.map(card).join(""):tbd;
 $("rs").textContent=s?s.r:"";$("bs").textContent=s?s.b:"";
 const prevScored=L.slice(0,pos).reverse().map(i=>M[i]).find(x=>sc(x.id))||null;
 const ls=prevScored&&sc(prevScored.id);
@@ -136,7 +138,7 @@ $("last").innerHTML=ls?`<div class="res">${esc(prevScored.id)}: <span class="rr"
 $("deck").innerHTML=L.slice(pos+1,pos+4).map(i=>{const x=M[i];return `<div class="od"><b>${esc(x.id)}</b><span>${esc(x.time)}</span><span class="small">${esc(FIELDS[x.f])}</span><span class="rt">${esc(x.red.join("  "))}</span><span class="bt">${esc(x.blue.join("  "))}</span></div>`}).join("")||`<div class="small">Last match of the list.</div>`;
 $("prev").disabled=pos<=0;$("next").disabled=pos>=L.length-1;
 $("pick").value=String(cur);
-if(location.hash!="#"+m.id)history.replaceState(null,"","#"+m.id);
+if(location.hash!="#"+slug(m.id))history.replaceState(null,"","#"+slug(m.id));
 try{localStorage.setItem("r1r-ann-cur",cur)}catch(e){}
 }
 function setFollow(v){follow=v;$("follow").setAttribute("aria-pressed",String(v));try{localStorage.setItem("r1r-ann-follow",v?"1":"0")}catch(e){}}
@@ -157,7 +159,11 @@ function track(){if(!follow)return;const t=target();if(t!=null&&t!=cur){cur=t;sh
 function paintNow(){const rows=LIVE?(LIVE.fields||[]):[];$("now").innerHTML=rows.filter(x=>x.match).map(x=>`<button class="${x.state=="running"?"run":x.state=="queued"?"q":"done"}" data-m="${esc(x.match)}">${esc(x.field)}<b>${esc(x.match)}</b>&nbsp;${x.state=="running"?"running":x.state=="queued"?"queued":"done"}</button>`).join("")}
 function step(d){manual();const L=list(),p=L.indexOf(cur);const n=L[Math.max(0,Math.min(L.length-1,p+d))];if(n!=null){cur=n;show()}}
 function firstUnscored(){const L=list();return L.find(i=>!sc(M[i].id))??L[L.length-1]}
-$("pick").innerHTML=M.map((m,i)=>`<option value="${i}">${esc(m.id)} · ${esc(m.time)} · ${esc(FIELDS[m.f])}</option>`).join("");
+const slug=x=>String(x).replace(/[^A-Za-z0-9]+/g,"-");
+const RL={R32:"Round of 32",R16:"Round of 16",QF:"Quarterfinals",SF:"Semifinals",F:"Finals"};
+function fillPick(){$("pick").innerHTML=M.map((m,i)=>`<option value="${i}">${esc(m.id)} · ${esc(m.time||RL[m.round]||"")} · ${esc(FIELDS[m.f]||"")}</option>`).join("");$("pick").value=String(cur)}
+function mergeElims(){let added=false;for(const e of (D.elims||[])){const o={id:e.id,time:"",min:99999,f:Math.max(0,FIELDS.indexOf(e.field)),red:e.red||[],blue:e.blue||[],elim:true,round:e.round,rs:e.rs,bs:e.bs};const i=M.findIndex(m=>m.id==e.id);if(i<0){M.push(o);added=true}else Object.assign(M[i],o)}if(added)fillPick()}
+fillPick();
 $("fld").innerHTML=[["All fields",-1],...FIELDS.map((f,i)=>[f,i])].map(([n,i])=>`<option value="${i}">${esc(n)}</option>`).join("");
 $("fld").value=String(field);
 $("prev").addEventListener("click",()=>step(-1));
@@ -167,10 +173,10 @@ $("now").addEventListener("click",e=>{const b=e.target.closest("[data-m]");if(!b
 $("pick").addEventListener("change",e=>{manual();cur=+e.target.value;show()});
 $("fld").addEventListener("change",e=>{field=+e.target.value;try{localStorage.setItem("r1r-ann-field",field)}catch(x){}track();show()});
 document.addEventListener("keydown",e=>{if(e.target.closest("select"))return;if(e.key=="ArrowRight"||e.key==" "){e.preventDefault();step(1)}else if(e.key=="ArrowLeft"){e.preventDefault();step(-1)}});
-const fromHash=()=>{const h=decodeURIComponent(location.hash.slice(1)).toUpperCase();const i=M.findIndex(m=>m.id==h);if(i>=0){cur=i;return true}return false};
+const fromHash=()=>{const h=decodeURIComponent(location.hash.slice(1)).toUpperCase();const i=M.findIndex(m=>slug(m.id).toUpperCase()==h);if(i>=0){cur=i;return true}return false};
 window.addEventListener("hashchange",()=>{const before=cur;if(fromHash()&&cur!=before){manual();show()}});
 let first=true;
-const pull=()=>R.load(d=>{D=d;if(first){first=false;if(HASH0&&fromHash())setFollow(false);else{let saved=null;try{saved=localStorage.getItem("r1r-ann-cur")}catch(e){}cur=saved!=null&&M[+saved]?+saved:firstUnscored()}}track();show()});
+const pull=()=>R.load(d=>{D=d;mergeElims();if(first){first=false;if(HASH0&&fromHash())setFollow(false);else{let saved=null;try{saved=localStorage.getItem("r1r-ann-cur")}catch(e){}cur=saved!=null&&M[+saved]?+saved:firstUnscored()}}track();show()});
 const pollLive=()=>fetch("live.json?t="+Date.now(),{cache:"no-store"}).then(r=>r.ok?r.json():null).then(j=>{LIVE=j&&j.updated&&Date.now()-Date.parse(j.updated)<90000?j:null}).catch(()=>{LIVE=null}).then(()=>{track();if(!first)show()});
 setFollow(follow);
 pull();pollLive();

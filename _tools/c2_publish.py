@@ -249,7 +249,28 @@ def build(c2, seeded=None):
                            "city": ", ".join(x for x in (t.get("city"), t.get("region")) if x),
                            "grade": t.get("teamGrade", "")}
              for t in c2.get("/api/teams") or []}
-    return {"scores": scores, "alliance": ar, "solo": sr, "teams": teams}
+    # Eliminations are created mid-event, so they travel in data.json (the frozen schedule.js has quals only).
+    seeds = {}
+    try:
+        for br in (c2.get("/api/matches/eliminations/bracket") or {}).get("brackets", []):
+            for se in br.get("series", []):
+                for g in se.get("games", []):
+                    seeds[str(g.get("matchId"))] = (se.get("redSeed"), se.get("blueSeed"))
+    except urllib.error.HTTPError:
+        pass
+    rorder = {"R32": 0, "R16": 1, "QF": 2, "SF": 3, "F": 4}
+    elims = []
+    for m in matches:
+        if m.get("type") != "Alliance" or m.get("round") in ("Practice", "Qualification", None):
+            continue
+        rs, bs = seeds.get(str(m["id"]), (None, None))
+        elims.append({"id": m["name"], "round": m.get("round"), "series": m.get("series"), "game": m.get("matchNumber"),
+                      "field": fields.get(m.get("fieldId"), {}).get("name", ""),
+                      "red": [t["team"] for t in m.get("teams", []) if t.get("group") == "Red"],
+                      "blue": [t["team"] for t in m.get("teams", []) if t.get("group") == "Blue"],
+                      "rs": rs, "bs": bs})
+    elims.sort(key=lambda e: (rorder.get(e["round"], 9), e["series"] or 0, e["game"] or 0))
+    return {"scores": scores, "alliance": ar, "solo": sr, "teams": teams, "elims": elims}
 
 
 SCHEDULE_HELPERS = r'''window.R1R.matches=window.R1R.raw.split("|").map(function(s){var a=s.split(","),t=a[1].replace(/[AP]M/,"").split(":").map(Number),pm=/PM$/.test(a[1]);return{id:a[0],time:a[1].replace(/(AM|PM)/," $1"),min:((t[0]%12)+(pm?12:0))*60+t[1],f:+a[2],red:[a[3],a[4]],blue:[a[5],a[6]]}});
