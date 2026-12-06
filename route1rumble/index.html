@@ -80,6 +80,13 @@ td.tn button{all:unset;cursor:pointer}
 td.tn button:hover{text-decoration:underline}
 td .nm{display:block;font-size:14px;color:var(--mute);font-weight:400}
 tr.me td{background:color-mix(in srgb,var(--sign) 35%,transparent)}
+.livep{margin:8px 0 0;font-size:13px;color:var(--mute);display:flex;align-items:center;gap:8px}
+.livep:empty{display:none}
+.livep i{width:8px;height:8px;border-radius:50%;background:#1f9d55;display:inline-block}
+.livep.stale i{background:var(--mute)}
+.al.flash{animation:flash 2.4s ease-out 1}
+@keyframes flash{0%,30%{box-shadow:inset 0 0 0 3px var(--sign)}100%{box-shadow:inset 0 0 0 0 transparent}}
+@media(prefers-reduced-motion:reduce){.al.flash{animation:none}}
 .view{display:none}
 .view.on{display:block}
 .note{color:var(--mute);font-size:14px;margin:8px 0 0}
@@ -116,6 +123,7 @@ td,th{padding:8px 4px}
 <div class="seg" id="fields" role="group" aria-label="Field"></div>
 </div>
 <div class="sum" id="sum"></div>
+<p class="livep" id="livep" aria-live="polite"></p>
 </div></div>
 <main class="wrap">
 <section class="view" id="v-matches">
@@ -140,7 +148,7 @@ td,th{padding:8px 4px}
 const R=window.R1R,FIELDS=R.fields,M=R.matches,esc=R.esc;
 const TEAMS=[...new Set(M.flatMap(m=>[...m.red,...m.blue]))].sort((x,y)=>parseInt(x)-parseInt(y)||x.localeCompare(y));
 const $=id=>document.getElementById(id);
-let team="",field=-1,view="matches",D={};
+let team="",field=-1,view="matches",D={};const PREV={};
 try{field=+(localStorage.getItem("r1r-field")??-1)}catch(e){}
 const clock=t=>{const[a,p]=t.split(" ");return `${a}<small>${p}</small>`};
 const tbtn=t=>`<button class="t" data-t="${esc(t)}">${esc(t)}</button>`;
@@ -166,10 +174,12 @@ const nm=t=>(D.teams||{})[t]?.name||"";
 const rec=t=>(D.alliance||[]).find(x=>x.team==t);
 function paintScores(){
 rows.forEach(el=>{const s=sc(el.dataset.i);const [r,b]=el.querySelectorAll(".al");
+const was=PREV[el.dataset.i],key=s?s.r+"-"+s.b:"";if(PREV.ready&&key&&was!==key){r.classList.remove("flash");b.classList.remove("flash");void r.offsetWidth;r.classList.add("flash");b.classList.add("flash")}PREV[el.dataset.i]=key;
 r.querySelector(".sc").textContent=s?s.r:"";b.querySelector(".sc").textContent=s?s.b:"";
 r.classList.toggle("win",!!s&&s.r>s.b);b.classList.toggle("win",!!s&&s.b>s.r)});
 const u=D.updated?new Date(D.updated):null;
 $("upd").textContent=u?`Scores updated ${u.toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})}.`:"";
+PREV.ready=true;paintLive();
 const tr=(cls,cells)=>`<tr class="${cls}">${cells}</tr>`;
 const tcell=t=>`<td class="tn"><button data-t="${esc(t)}">${esc(t)}</button><span class="nm">${esc(nm(t))}</span></td>`;
 const A=D.alliance||[];
@@ -222,7 +232,14 @@ const f=e.target.closest("[data-f]");if(f){field=+f.dataset.f;try{localStorage.s
 const v=e.target.closest("[data-v]");if(v){view=v.dataset.v;render();setHash()}});
 window.addEventListener("hashchange",fromHash);
 fromHash();
-const pull=()=>R.load(d=>{D=d;render()});
+let checked=null;
+function paintLive(){const u=D.updated?new Date(D.updated):null;const lp=$("livep");if(!u){lp.textContent="";return}
+const t=x=>x.toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});
+const stale=checked&&Date.now()-checked>5*60000;lp.classList.toggle("stale",!!stale);
+lp.innerHTML=`<i></i>${stale?"Offline? Last checked "+esc(t(new Date(checked))):"Live"} · scores updated ${esc(t(u))} · refreshes every minute`}
+const pull=()=>R.load(d=>{if(d&&d.updated){D=d;checked=Date.now()}render()});
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState=="visible")pull()});
+setInterval(paintLive,30000);
 pull();
 setInterval(pull,60000);
 }

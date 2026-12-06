@@ -175,6 +175,7 @@ const pollLive=()=>fetch("live.json?t="+Date.now(),{cache:"no-store"}).then(r=>r
 setFollow(follow);
 pull();pollLive();
 setInterval(pull,60000);
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState=="visible"){pull();pollLive()}});
 setInterval(pollLive,5000);
 }
 </script>
