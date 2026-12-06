@@ -1,0 +1,249 @@
+#!/usr/bin/env python3
+"""Publish committed scores and rankings from RECF Competition Control (C2)
+to the Route 1 Rumble GitHub Pages site.
+
+Run from anywhere inside your local odm3.github.io clone:
+
+    python3 _tools/c2_publish.py
+
+First run prints a device code. Approve it in C2 under Devices as a Display.
+The token is saved to ~/.c2_publish_token (outside the repo) for later runs.
+
+What gets published (route1rumble/data.json):
+  - scores for matches C2 marks as scored AND committed, unless that field
+    has scores hidden
+  - alliance and solo rankings, team names/schools/cities
+Nothing else (no coach contacts, no device info). The schedule embedded in
+the page is never changed by this script.
+
+Options:
+  --once           publish one time and exit
+  --interval N     seconds between checks (default 60)
+  --dry-run        write data.json but do not commit or push
+  --c2 URL         C2 address (default http://localhost:53243)
+"""
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+OUT = REPO / "route1rumble" / "data.json"
+TOKEN_FILE = Path.home() / ".c2_publish_token"
+
+
+def log(msg):
+    print(f"[{datetime.now():%H:%M:%S}] {msg}", flush=True)
+
+
+class C2:
+    def __init__(self, base):
+        self.base = base.rstrip("/")
+        self.token = TOKEN_FILE.read_text().strip() if TOKEN_FILE.exists() else ""
+
+    def req(self, method, path, body=None, auth=True):
+        data = json.dumps(body).encode() if body is not None else None
+        r = urllib.request.Request(self.base + path, data=data, method=method)
+        r.add_header("Accept", "application/json")
+        if data is not None:
+            r.add_header("Content-Type", "application/json")
+        if auth and self.token:
+            r.add_header("Authorization", f"Bearer {self.token}")
+        with urllib.request.urlopen(r, timeout=15) as resp:
+            raw = resp.read()
+            return json.loads(raw) if raw else None
+
+    def get(self, path):
+        return self.req("GET", path)
+
+    def authorized(self):
+        if not self.token:
+            return False
+        try:
+            me = self.get("/api/auth/me")
+            return bool(me and me.get("id"))
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                return False
+            raise
+
+    def pair(self):
+        start = self.req("POST", "/api/auth/device/start", {
+            "humanName": "Score publisher",
+            "deviceId": str(uuid.uuid4()),
+            "kiosk": False,
+        }, auth=False)
+        code = start.get("deviceCode", "")
+        rid = start.get("requestId", "")
+        every = max(1, int(start.get("pollIntervalSeconds") or 2))
+        print("\n" + "=" * 52)
+        print(f"  Approve this device in C2 > Devices:  {code}")
+        print(f"  Or open: {self.base}/devices?code={code}")
+        print("  Give it the Display role.")
+        print("=" * 52 + "\n", flush=True)
+        while True:
+            time.sleep(every)
+            p = self.req("POST", "/api/auth/device/poll",
+                         {"requestId": rid, "includeToken": True}, auth=False) or {}
+            status = p.get("status")
+            if status == "Expired":
+                raise SystemExit("Device code expired. Run the script again.")
+            if status == "Authorized":
+                tok = find_token(p)
+                if not tok:
+                    raise SystemExit("Approved, but C2 returned no token:\n" + json.dumps(p)[:500])
+                self.token = tok
+                TOKEN_FILE.write_text(tok)
+                os.chmod(TOKEN_FILE, 0o600)
+                log("Approved. Token saved to ~/.c2_publish_token")
+                return
+
+
+def find_token(obj):
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k.lower() in ("token", "accesstoken", "bearertoken") and isinstance(v, str) and v:
+                return v
+        for v in obj.values():
+            t = find_token(v)
+            if t:
+                return t
+    elif isinstance(obj, list):
+        for v in obj:
+            t = find_token(v)
+            if t:
+                return t
+    return None
+
+
+score_cache = {}  # match id -> (updatedAt, result or None)
+
+
+def build(c2):
+    fields = {f["id"]: f for f in c2.get("/api/fields") or []}
+    matches = [m for m in (c2.get("/api/matches") or []) if not m.get("deletedAt")]
+    scores = {}
+    for m in matches:
+        if not m.get("isScored") or m.get("type") != "Alliance":
+            continue
+        if fields.get(m.get("fieldId"), {}).get("scoreHidden"):
+            continue
+        key = m.get("updatedAt")
+        cached = score_cache.get(m["id"])
+        if cached and cached[0] == key:
+            res = cached[1]
+        else:
+            try:
+                s = c2.get(f"/api/matches/{m['id']}/score") or {}
+            except urllib.error.HTTPError as e:
+                if e.code == 404:
+                    continue
+                raise
+            res = None
+            if s.get("isCommitted") and not s.get("hidden") and not s.get("isHidden"):
+                by = {x.get("group"): x.get("score") for x in s.get("scores") or []}
+                if "Red" in by and "Blue" in by:
+                    res = {"r": by["Red"], "b": by["Blue"]}
+            score_cache[m["id"]] = (key, res)
+        if res:
+            scores[m["name"]] = res
+
+    ar = []
+    for i, x in enumerate(c2.get("/api/rankings/alliance") or []):
+        st = x.get("statistics") or {}
+        ar.append({"rank": i + 1, "team": x.get("team"),
+                   "w": st.get("wins", 0), "l": st.get("losses", 0), "t": st.get("ties", 0),
+                   "avg": round(st.get("averageScore") or 0, 1),
+                   "n": st.get("matchesScored", 0)})
+    sr = []
+    for i, x in enumerate(c2.get("/api/rankings/solo") or []):
+        st = x.get("statistics") or {}
+        hc, ha = st.get("highestControlledScore") or 0, st.get("highestAutoScore") or 0
+        sr.append({"rank": i + 1, "team": x.get("team"), "drv": hc, "auto": ha,
+                   "total": hc + ha,
+                   "tries": (st.get("controlledAttempts") or 0) + (st.get("autoAttempts") or 0)})
+    teams = {t["number"]: {"name": t.get("name", ""), "org": t.get("organization", ""),
+                           "city": ", ".join(x for x in (t.get("city"), t.get("region")) if x),
+                           "grade": t.get("teamGrade", "")}
+             for t in c2.get("/api/teams") or []}
+    return {"scores": scores, "alliance": ar, "solo": sr, "teams": teams}
+
+
+def git(*args):
+    return subprocess.run(["git", "-C", str(REPO), *args], capture_output=True, text=True)
+
+
+def publish(payload, dry):
+    old = None
+    if OUT.exists():
+        try:
+            old = json.loads(OUT.read_text())
+        except ValueError:
+            pass
+    if old and {k: v for k, v in old.items() if k != "updated"} == payload:
+        return False
+    doc = {"updated": datetime.now(timezone.utc).isoformat(timespec="seconds"), **payload}
+    OUT.write_text(json.dumps(doc, separators=(",", ":")))
+    n = len(payload["scores"])
+    if dry:
+        log(f"Wrote data.json ({n} scored matches), dry run, not pushed")
+        return True
+    git("pull", "-q", "--rebase", "--autostash")
+    git("add", str(OUT.relative_to(REPO)))
+    c = git("commit", "-q", "-m", f"Route 1 Rumble scores: {n} matches")
+    if c.returncode != 0 and "nothing to commit" not in (c.stdout + c.stderr):
+        log("git commit failed: " + (c.stderr or c.stdout).strip())
+        return False
+    p = git("push", "-q")
+    if p.returncode != 0:
+        log("git push failed: " + p.stderr.strip())
+        return False
+    log(f"Published {n} scored matches. Live in about a minute.")
+    return True
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--c2", default="http://localhost:53243")
+    ap.add_argument("--interval", type=int, default=60)
+    ap.add_argument("--once", action="store_true")
+    ap.add_argument("--dry-run", action="store_true")
+    a = ap.parse_args()
+    if not (REPO / ".git").exists():
+        raise SystemExit(f"Not inside the site repo: {REPO}")
+    c2 = C2(a.c2)
+    if not c2.authorized():
+        c2.pair()
+    log(f"Watching {a.c2} every {a.interval}s. Ctrl-C to stop.")
+    while True:
+        try:
+            if not publish(build(c2), a.dry_run):
+                log("No new committed scores.")
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                log("C2 rejected the token (device removed or disabled). Re-pairing.")
+                c2.pair()
+                continue
+            log(f"C2 error {e.code} on {e.url}")
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+            log(f"Can't reach C2 ({e}). Is it running? Retrying.")
+        if a.once:
+            break
+        try:
+            time.sleep(a.interval)
+        except KeyboardInterrupt:
+            break
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        print()
