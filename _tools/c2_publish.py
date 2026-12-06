@@ -256,7 +256,7 @@ def build(c2, seeded=None):
             for se in br.get("series", []):
                 for g in se.get("games", []):
                     seeds[str(g.get("matchId"))] = (se.get("redSeed"), se.get("blueSeed"))
-    except urllib.error.HTTPError:
+    except Exception:  # seeds are nice-to-have; never let them block score publishing
         pass
     rorder = {"R32": 0, "R16": 1, "QF": 2, "SF": 3, "F": 4}
     elims = []
@@ -398,6 +398,22 @@ def live_loop(c2, site, every):
         time.sleep(every)
 
 
+_LOCK = None
+
+
+def single_instance():
+    """Hold a localhost port for the life of the process; a second publisher can't bind it."""
+    global _LOCK
+    import socket
+    _LOCK = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        _LOCK.bind(("127.0.0.1", 47653))
+        _LOCK.listen(1)
+        return True
+    except OSError:
+        return False
+
+
 def serve(site, port):
     """Serve the event folder on the tournament network so devices without internet can use it."""
     import functools
@@ -413,7 +429,12 @@ def serve(site, port):
             self.send_header("Cache-Control", "no-store")
             super().end_headers()
 
-    httpd = ThreadingHTTPServer(("0.0.0.0", port), functools.partial(Quiet, directory=str(site)))
+    try:
+        httpd = ThreadingHTTPServer(("0.0.0.0", port), functools.partial(Quiet, directory=str(site)))
+    except OSError as e:
+        log(f"Can't serve the venue-network pages on port {port}: {e.strerror or e}. Another program is using it. "
+            f"Publishing continues without them; free the port or pick another (e.g. --serve 8081).")
+        return False
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     ips = set()
     try:
@@ -430,8 +451,9 @@ def serve(site, port):
         pass
     ips.discard("127.0.0.1")
     log(f"Serving {site.name} on the local network (no internet needed):")
-    for ip in sorted(ips) or ["<this Mac's IP>"]:
+    for ip in sorted(ips) or ["<this computer's IP>"]:
         print(f"    http://{ip}:{port}/announcer.html   http://{ip}:{port}/", flush=True)
+    return True
 
 
 def main():
@@ -482,10 +504,14 @@ def main():
         return
     if not (SITE / "schedule.js").exists():
         raise SystemExit(f"{a.site}/schedule.js not found. Run with --export-schedule first.")
+    if not a.once and not single_instance():
+        log("Another publisher is already running on this computer (a Terminal window or the background "
+            "service). Stop it first: Ctrl-C in its window, or 'c2-results stop'. Exiting.")
+        notify("C2 publisher already running", "A second copy was started and exited. Only one can run at a time.")
+        return
     if not a.once and not a.allow_sleep and keep_awake():
         log("Keeping this computer awake while publishing.")
-    if a.serve:
-        serve(SITE, a.serve)
+    if a.serve and serve(SITE, a.serve):
         try:
             build(c2)  # prime field and match names for the live thread
         except Exception:

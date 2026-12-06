@@ -1,3 +1,6 @@
 #!/bin/sh
-# macOS / Linux entry point. Windows: _tools\c2-results.cmd. See c2_service.py for commands.
-exec python3 "$(dirname "$0")/c2_service.py" "$@"
+''''exec python3 "$(dirname "$0")/c2_service.py" "$@" # '''
+# Runs as a shell script (_tools/c2-results start) or with Python (python3 _tools/c2-results start).
+# Windows: _tools\c2-results.cmd start. Commands are documented in c2_service.py.
+import os, runpy, sys
+runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), "c2_service.py"), run_name="__main__")

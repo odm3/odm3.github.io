@@ -121,7 +121,7 @@ def install(site, port, c2):
             "WorkingDirectory": str(REPO),
             "EnvironmentVariables": {"PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"},
             "RunAtLoad": True,
-            "KeepAlive": True,
+            "KeepAlive": {"SuccessfulExit": False},  # restart on crash, not after a clean exit
             "ThrottleInterval": 15,
             "ProcessType": "Interactive",
             "StandardOutPath": str(LOG),
@@ -153,7 +153,7 @@ def install(site, port, c2):
     else:
         exe = " ".join(_sh(a) for a in [py, "-u", *args])
         unit = (f"[Unit]\nDescription=C2 score publisher\nAfter=network-online.target\n\n"
-                f"[Service]\nWorkingDirectory={REPO}\nExecStart={exe}\nRestart=always\nRestartSec=15\n\n"
+                f"[Service]\nWorkingDirectory={REPO}\nExecStart={exe}\nRestart=on-failure\nRestartSec=15\n\n"
                 f"[Install]\nWantedBy=default.target\n")
         if DRY:
             print(unit)
