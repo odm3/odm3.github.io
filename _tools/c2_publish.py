@@ -30,7 +30,9 @@ Options:
   --serve PORT     also serve the event folder to the tournament network, e.g.
                    --serve 8080 -> http://<mac-ip>:8080/announcer.html (works
                    with no internet; data.json is refreshed locally every check
-                   and pushed when internet is available)
+                   and pushed when internet is available). Also writes
+                   live.json (match on each field, every --live-interval s,
+                   default 5) for the announcer's Follow live. Never pushed.
 """
 import argparse
 import json
@@ -146,10 +148,16 @@ def seed_cache():
     return {name: v for name, v in old.items() if isinstance(v, dict) and v.get("u")}
 
 
+LIVE_REF = {"fields": [], "names": {}}  # refreshed by build(); read by the live thread
+
+
 def build(c2, seeded=None):
     seeded = seeded or {}
     fields = {f["id"]: f for f in c2.get("/api/fields") or []}
     matches = [m for m in (c2.get("/api/matches") or []) if not m.get("deletedAt")]
+    LIVE_REF["fields"] = [f for f in fields.values()
+                          if not f.get("deletedAt") and f.get("primaryType") == "Alliance"]
+    LIVE_REF["names"] = {m["id"]: m.get("name") for m in matches}
     scores = {}
     for m in matches:
         if not m.get("isScored") or m.get("type") != "Alliance":
@@ -293,6 +301,39 @@ def publish(payload, dry):
     return True
 
 
+def live_loop(c2, site, every):
+    """Every few seconds, write site/live.json with the match loaded on each field.
+    Local only (never committed); the announcer's Follow live reads it on the LAN."""
+    out, tmp = site / "live.json", site / ".live.json.tmp"
+    warned = False
+    while True:
+        try:
+            rows = []
+            for f in LIVE_REF["fields"]:
+                st = c2.get(f"/api/fields/{f['id']}/timer") or {}
+                t = st.get("timer") or {}
+                mid = t.get("matchId")
+                if not mid:
+                    continue
+                if t.get("isComplete"):
+                    state = "done"
+                elif (t.get("index") or 0) == 0 and not t.get("currentComponent"):
+                    state = "queued"
+                else:
+                    state = "running"
+                rows.append({"field": f.get("name", ""), "match": LIVE_REF["names"].get(str(mid), ""),
+                             "state": state, "started": st.get("startedAt")})
+            tmp.write_text(json.dumps({"updated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                                       "fields": rows}, separators=(",", ":")))
+            os.replace(tmp, out)
+            warned = False
+        except Exception as e:  # keep the publisher alive no matter what
+            if not warned:
+                log(f"Live field status unavailable ({e}); will keep trying.")
+                warned = True
+        time.sleep(every)
+
+
 def serve(site, port):
     """Serve the event folder on the tournament network so devices without internet can use it."""
     import functools
@@ -340,6 +381,7 @@ def main():
     ap.add_argument("--title", help="heading for --export-schedule (default: C2 event name)")
     ap.add_argument("--sub", help="subheading for --export-schedule")
     ap.add_argument("--serve", type=int, metavar="PORT", help="also serve the event folder on the local network")
+    ap.add_argument("--live-interval", type=int, default=5, help="seconds between field status checks with --serve (default 5)")
     a = ap.parse_args()
     global SITE
     SITE = REPO / a.site
@@ -366,6 +408,13 @@ def main():
         raise SystemExit(f"{a.site}/schedule.js not found. Run with --export-schedule first.")
     if a.serve:
         serve(SITE, a.serve)
+        try:
+            build(c2)  # prime field and match names for the live thread
+        except Exception:
+            pass
+        import threading
+        threading.Thread(target=live_loop, args=(c2, SITE, a.live_interval), daemon=True).start()
+        log(f"Announcer Follow live: field status refreshed every {a.live_interval}s on the LAN.")
     log(f"Watching {a.c2} every {a.interval}s. Ctrl-C to stop.")
     seeded = seed_cache()
     while True:
