@@ -323,7 +323,14 @@ def main():
     if not (REPO / ".git").exists():
         raise SystemExit(f"Not inside the site repo: {REPO}")
     c2 = C2(a.c2)
-    if not c2.authorized():
+    while True:
+        try:
+            ok = c2.authorized()
+            break
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+            log(f"Can't reach C2 at {a.c2} ({e}). Is it running? Retrying in 10s.")
+            time.sleep(10)
+    if not ok:
         c2.pair()
     if a.export_schedule:
         export_schedule(c2, SITE, a.title, a.sub)
