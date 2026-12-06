@@ -56,18 +56,48 @@ def log(msg):
 
 
 def notify(title, msg):
-    """macOS notification, so a background (launchd) run can still ask for attention."""
-    if sys.platform != "darwin":
-        return
-    esc = lambda x: x.replace("\\", "\\\\").replace('"', '\\"')
-    subprocess.run(["osascript", "-e", f'display notification "{esc(msg)}" with title "{esc(title)}" sound name "Glass"'],
-                   capture_output=True)
+    """Desktop notification so a background run can still ask for attention. Best effort, any OS."""
+    try:
+        if sys.platform == "darwin":
+            esc = lambda x: x.replace("\\", "\\\\").replace('"', '\\"')
+            subprocess.run(["osascript", "-e",
+                            f'display notification "{esc(msg)}" with title "{esc(title)}" sound name "Glass"'],
+                           capture_output=True, timeout=10)
+        elif os.name == "nt":
+            q = lambda x: x.replace("'", "''")
+            ps = ("Add-Type -AssemblyName System.Windows.Forms;"
+                  "$n=New-Object System.Windows.Forms.NotifyIcon;$n.Icon=[System.Drawing.SystemIcons]::Information;"
+                  f"$n.Visible=$true;$n.ShowBalloonTip(30000,'{q(title)}','{q(msg)}','Info');Start-Sleep 30;$n.Dispose()")
+            subprocess.Popen(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        else:
+            subprocess.run(["notify-send", title, msg], capture_output=True, timeout=10)
+    except Exception:
+        pass
+
+
+def keep_awake():
+    """Stop the computer idle-sleeping while the publisher runs (display may still sleep)."""
+    try:
+        if sys.platform == "darwin":
+            subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
+        elif os.name == "nt":
+            import ctypes
+            ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
+            ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)
+        else:
+            subprocess.Popen(["systemd-inhibit", "--what=idle:sleep", "--who=c2-publisher",
+                              "--why=publishing scores", "tail", f"--pid={os.getpid()}", "-f", os.devnull],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return True
+    except Exception:
+        return False
 
 
 class C2:
     def __init__(self, base):
         self.base = base.rstrip("/")
-        self.token = TOKEN_FILE.read_text().strip() if TOKEN_FILE.exists() else ""
+        self.token = TOKEN_FILE.read_text(encoding="utf-8").strip() if TOKEN_FILE.exists() else ""
 
     def req(self, method, path, body=None, auth=True):
         data = json.dumps(body).encode() if body is not None else None
@@ -122,8 +152,11 @@ class C2:
                 if not tok:
                     raise SystemExit("Approved, but C2 returned no token:\n" + json.dumps(p)[:500])
                 self.token = tok
-                TOKEN_FILE.write_text(tok)
-                os.chmod(TOKEN_FILE, 0o600)
+                TOKEN_FILE.write_text(tok, encoding="utf-8")
+                try:
+                    os.chmod(TOKEN_FILE, 0o600)
+                except OSError:
+                    pass
                 log("Approved. Token saved to ~/.c2_publish_token")
                 return
 
@@ -152,7 +185,7 @@ def seed_cache():
     """Reuse scores already published (data.json keeps each match's updatedAt as "u"),
     so a restart doesn't re-read every scored match from C2."""
     try:
-        old = json.loads((SITE / "data.json").read_text()).get("scores", {})
+        old = json.loads((SITE / "data.json").read_text(encoding="utf-8")).get("scores", {})
     except (OSError, ValueError):
         return {}
     return {name: v for name, v in old.items() if isinstance(v, dict) and v.get("u")}
@@ -253,7 +286,7 @@ def export_schedule(c2, site, title=None, sub=None):
     js = ("window.R1R={event:" + json.dumps(meta) + ",fields:" + json.dumps([f.get("name", "") for f in used]) +
           ",raw:" + json.dumps("|".join(rows)) + "};\n" + SCHEDULE_HELPERS)
     site.mkdir(parents=True, exist_ok=True)
-    (site / "schedule.js").write_text(js)
+    (site / "schedule.js").write_text(js, encoding="utf-8")
     log(f"Wrote {site.name}/schedule.js: {len(rows)} matches on {len(used)} fields"
         + (f"; skipped {', '.join(skipped)}" if skipped else ""))
     log("Check the pages locally, then commit and push it yourself (the schedule never auto-publishes).")
@@ -272,7 +305,7 @@ def publish(payload, dry):
     old = None
     if OUT.exists():
         try:
-            old = json.loads(OUT.read_text())
+            old = json.loads(OUT.read_text(encoding="utf-8"))
         except ValueError:
             pass
     changed = not (old and {k: v for k, v in old.items() if k != "updated"} == payload)
@@ -287,7 +320,7 @@ def publish(payload, dry):
             + ([f"removed {', '.join(gone)}"] if gone else [])
         PENDING["what"] = "; ".join(parts) or ("score metadata" if was != payload["scores"] else "rankings/teams only")
         doc = {"updated": datetime.now(timezone.utc).isoformat(timespec="seconds"), **payload}
-        OUT.write_text(json.dumps(doc, separators=(",", ":")))
+        OUT.write_text(json.dumps(doc, separators=(",", ":")), encoding="utf-8")
         PENDING["push"] = True
     if not PENDING["push"]:
         return False
@@ -334,7 +367,7 @@ def live_loop(c2, site, every):
                 rows.append({"field": f.get("name", ""), "match": LIVE_REF["names"].get(str(mid), ""),
                              "state": state, "started": st.get("startedAt")})
             tmp.write_text(json.dumps({"updated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                                       "fields": rows}, separators=(",", ":")))
+                                       "fields": rows}, separators=(",", ":")), encoding="utf-8")
             os.replace(tmp, out)
             warned = False
         except Exception as e:  # keep the publisher alive no matter what
@@ -389,11 +422,16 @@ def main():
     ap.add_argument("--site", default="route1rumble")
     ap.add_argument("--export-schedule", action="store_true")
     ap.add_argument("--pair-only", action="store_true", help="pair with C2 (if needed) and exit")
+    ap.add_argument("--log", help="append output to this file (used by the background service)")
+    ap.add_argument("--allow-sleep", action="store_true", help="don't keep the computer awake while publishing")
     ap.add_argument("--title", help="heading for --export-schedule (default: C2 event name)")
     ap.add_argument("--sub", help="subheading for --export-schedule")
     ap.add_argument("--serve", type=int, metavar="PORT", help="also serve the event folder on the local network")
     ap.add_argument("--live-interval", type=int, default=5, help="seconds between field status checks with --serve (default 5)")
     a = ap.parse_args()
+    if a.log:
+        Path(a.log).parent.mkdir(parents=True, exist_ok=True)
+        sys.stdout = sys.stderr = open(a.log, "a", buffering=1, encoding="utf-8")
     global SITE
     SITE = REPO / a.site
     if not (REPO / ".git").exists():
@@ -423,6 +461,8 @@ def main():
         return
     if not (SITE / "schedule.js").exists():
         raise SystemExit(f"{a.site}/schedule.js not found. Run with --export-schedule first.")
+    if not a.once and not a.allow_sleep and keep_awake():
+        log("Keeping this computer awake while publishing.")
     if a.serve:
         serve(SITE, a.serve)
         try:
