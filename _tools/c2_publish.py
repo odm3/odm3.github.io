@@ -16,7 +16,13 @@ What gets published (route1rumble/data.json):
 Nothing else (no coach contacts, no device info). The schedule embedded in
 the page is never changed by this script.
 
+New event:
+  cp -r route1rumble myevent         (then)
+  python3 _tools/c2_publish.py --site myevent --export-schedule
+
 Options:
+  --site DIR       event folder under the repo root (default route1rumble)
+  --export-schedule  write DIR/schedule.js from C2's current schedule and exit
   --once           publish one time and exit
   --interval N     seconds between checks (default 60)
   --dry-run        write data.json but do not commit or push
@@ -35,7 +41,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-OUT = REPO / "route1rumble" / "data.json"
+SITE = REPO / "route1rumble"  # replaced by --site
 TOKEN_FILE = Path.home() / ".c2_publish_token"
 
 
@@ -176,11 +182,52 @@ def build(c2):
     return {"scores": scores, "alliance": ar, "solo": sr, "teams": teams}
 
 
+SCHEDULE_HELPERS = r'''window.R1R.matches=window.R1R.raw.split("|").map(function(s){var a=s.split(","),t=a[1].replace(/[AP]M/,"").split(":").map(Number),pm=/PM$/.test(a[1]);return{id:a[0],time:a[1].replace(/(AM|PM)/," $1"),min:((t[0]%12)+(pm?12:0))*60+t[1],f:+a[2],red:[a[3],a[4]],blue:[a[5],a[6]]}});
+window.R1R.esc=function(s){return String(s==null?"":s).replace(/[&<>"\']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","\'":"&#39;"}[c]})};
+window.R1R.load=function(cb){fetch("data.json?t="+Date.now(),{cache:"no-store"}).then(function(r){return r.ok?r.json():null}).then(function(d){cb(d||{})}).catch(function(){cb({})})};
+'''
+
+
+def export_schedule(c2, site, title=None, sub=None):
+    ev = c2.get("/api/event") or {}
+    fields = [f for f in (c2.get("/api/fields") or []) if not f.get("deletedAt")]
+    order = {"Practice": 0, "Qualification": 1}
+    ms = [m for m in (c2.get("/api/matches") or [])
+          if not m.get("deletedAt") and m.get("type") == "Alliance"]
+    ms.sort(key=lambda m: (order.get(m.get("round"), 2), m.get("scheduledAt") or "", m.get("matchNumber") or 0))
+    used = [f for f in fields if any(m.get("fieldId") == f["id"] for m in ms)]
+    fidx = {f["id"]: i for i, f in enumerate(used)}
+    rows, skipped = [], []
+    for m in ms:
+        red = [t["team"] for t in m.get("teams", []) if t.get("group") == "Red"]
+        blue = [t["team"] for t in m.get("teams", []) if t.get("group") == "Blue"]
+        if len(red) != 2 or len(blue) != 2 or not m.get("scheduledAt"):
+            skipped.append(m.get("name"))
+            continue
+        local = datetime.fromisoformat(m["scheduledAt"].replace("Z", "+00:00")).astimezone()
+        hhmm = local.strftime("%I:%M%p").lstrip("0")
+        name = str(m["name"]).replace(",", " ").replace("|", " ")
+        rows.append(",".join([name, hhmm, str(fidx[m["fieldId"]]), *red, *blue]))
+    if not rows:
+        raise SystemExit("C2 returned no alliance matches with a schedule. Generate the schedule in C2 first.")
+    first = datetime.fromisoformat(ms[0]["scheduledAt"].replace("Z", "+00:00")).astimezone()
+    meta = {"title": title or ev.get("name") or site.name, "sub": sub or "",
+            "date": first.strftime("%A, %b ") + str(first.day), "sku": ev.get("eventManagementSystemEventSku", "")}
+    js = ("window.R1R={event:" + json.dumps(meta) + ",fields:" + json.dumps([f.get("name", "") for f in used]) +
+          ",raw:" + json.dumps("|".join(rows)) + "};\n" + SCHEDULE_HELPERS)
+    site.mkdir(parents=True, exist_ok=True)
+    (site / "schedule.js").write_text(js)
+    log(f"Wrote {site.name}/schedule.js: {len(rows)} matches on {len(used)} fields"
+        + (f"; skipped {', '.join(skipped)}" if skipped else ""))
+    log("Check the pages locally, then commit and push it yourself (the schedule never auto-publishes).")
+
+
 def git(*args):
     return subprocess.run(["git", "-C", str(REPO), *args], capture_output=True, text=True)
 
 
 def publish(payload, dry):
+    OUT = SITE / "data.json"
     old = None
     if OUT.exists():
         try:
@@ -215,12 +262,23 @@ def main():
     ap.add_argument("--interval", type=int, default=60)
     ap.add_argument("--once", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--site", default="route1rumble")
+    ap.add_argument("--export-schedule", action="store_true")
+    ap.add_argument("--title", help="heading for --export-schedule (default: C2 event name)")
+    ap.add_argument("--sub", help="subheading for --export-schedule")
     a = ap.parse_args()
+    global SITE
+    SITE = REPO / a.site
     if not (REPO / ".git").exists():
         raise SystemExit(f"Not inside the site repo: {REPO}")
     c2 = C2(a.c2)
     if not c2.authorized():
         c2.pair()
+    if a.export_schedule:
+        export_schedule(c2, SITE, a.title, a.sub)
+        return
+    if not (SITE / "schedule.js").exists():
+        raise SystemExit(f"{a.site}/schedule.js not found. Run with --export-schedule first.")
     log(f"Watching {a.c2} every {a.interval}s. Ctrl-C to stop.")
     while True:
         try:

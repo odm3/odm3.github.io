@@ -74,7 +74,7 @@ button:disabled{opacity:.35;cursor:default}
 <body>
 <div class="wrap">
 <div class="top">
-<div class="brand">Route 1 Rumble <span>announcer</span></div>
+<div class="brand"><span id="bt"></span> <span>announcer</span></div>
 <div class="ctl">
 <button id="prev" aria-label="Previous match">◀ Prev</button>
 <select id="pick" aria-label="Jump to match"></select>
@@ -100,6 +100,7 @@ button:disabled{opacity:.35;cursor:default}
 const R=window.R1R,FIELDS=R.fields,M=R.matches,esc=R.esc;
 const $=id=>document.getElementById(id);
 let D={},field=-1,cur=0;
+$("bt").textContent=(R.event||{}).title||"Event";document.title=((R.event||{}).title||"Event")+" Announcer";
 try{field=+(localStorage.getItem("r1r-ann-field")??-1)}catch(e){}
 const list=()=>M.map((m,i)=>i).filter(i=>field<0||M[i].f==field);
 const sc=id=>(D.scores||{})[id];

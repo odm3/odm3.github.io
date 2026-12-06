@@ -103,8 +103,8 @@ td,th{padding:8px 4px}
 <div class="hd">
 <svg viewBox="0 0 64 68" aria-hidden="true"><path d="M6 6h52c0 0 2 6 0 12c-2 6-4 8-2 16c3 13-6 26-24 32C14 60 5 47 8 34c2-8 0-10-2-16C4 12 6 6 6 6z" fill="#fff" stroke="#111214" stroke-width="3.5" stroke-linejoin="round"/><text x="32" y="47" text-anchor="middle" font-family="Overpass,sans-serif" font-weight="800" font-size="32" fill="#111214">1</text></svg>
 <div>
-<h1>Route 1 Rumble match list</h1>
-<p class="sub">December Conference Event · Sunday, Dec 6 · 8 practice and 48 qualification matches on 3 fields</p>
+<h1 id="ttl">Match list</h1>
+<p class="sub" id="subl"></p>
 </div>
 </div>
 </header>
@@ -147,12 +147,15 @@ const tbtn=t=>`<button class="t" data-t="${esc(t)}">${esc(t)}</button>`;
 const row=m=>`<div class="m" data-i="${esc(m.id)}"><div class="tm">${clock(m.time)}</div><div class="id"><b>${esc(m.id)}</b><div>${esc(FIELDS[m.f])}</div></div><div class="al r" aria-label="Red alliance">${m.red.map(tbtn).join("")}<span class="sc"></span></div><div class="al b" aria-label="Blue alliance">${m.blue.map(tbtn).join("")}<span class="sc"></span></div></div>`;
 const P=M.filter(m=>m.id[0]=="P"),Q=M.filter(m=>m.id[0]=="Q");
 const lunchAt=Q.findIndex((m,i)=>i>0&&m.min-Q[i-1].min>=30);
-$("list").innerHTML=
-`<h2 class="sec">Practice <span>${P.length} matches · 10:00 to 10:31 AM</span></h2>`+P.map(row).join("")+
-`<h2 class="sec">Qualifications <span>${Q.length} matches · 10:45 AM to 3:00 PM</span></h2>`+
-Q.slice(0,lunchAt).map(row).join("")+
-`<div class="brk" id="lunch">Lunch break · qualifications resume at ${esc(Q[lunchAt].time)} with ${esc(Q[lunchAt].id)}</div>`+
-Q.slice(lunchAt).map(row).join("");
+const E=R.event||{},O=M.filter(m=>!/^[PQ]\d/.test(m.id));
+document.title=(E.title||"Event")+" Matches";
+$("ttl").textContent=(E.title||"Event")+" match list";
+$("subl").textContent=[E.sub,E.date,`${P.length} practice and ${Q.length} qualification matches on ${FIELDS.length} field${FIELDS.length==1?"":"s"}`].filter(Boolean).join(" · ");
+const span=a=>a.length?` · ${a[0].time.replace(/ (AM|PM)$/,a[0].time.slice(-2)==a[a.length-1].time.slice(-2)?"":" $1")} to ${a[a.length-1].time}`:"";
+const sec=(n,a)=>a.length?`<h2 class="sec">${n} <span>${a.length} match${a.length==1?"":"es"}${span(a)}</span></h2>`:"";
+$("list").innerHTML=sec("Practice",P)+P.map(row).join("")+sec("Qualifications",Q)+
+(lunchAt>0?Q.slice(0,lunchAt).map(row).join("")+`<div class="brk" id="lunch">Break · qualifications resume at ${esc(Q[lunchAt].time)} with ${esc(Q[lunchAt].id)}</div>`+Q.slice(lunchAt).map(row).join(""):Q.map(row).join("")+`<div id="lunch"></div>`)+
+sec("Other matches",O)+O.map(row).join("");
 $("teamlist").innerHTML=TEAMS.map(t=>`<option value="${esc(t)}">`).join("");
 $("chips").innerHTML=TEAMS.map(t=>`<button data-t="${esc(t)}">${esc(t)}</button>`).join("");
 $("fields").innerHTML=[["All fields",-1],...FIELDS.map((f,i)=>[f,i])].map(([n,i])=>`<button data-f="${i}" aria-pressed="false">${esc(n)}</button>`).join("");
