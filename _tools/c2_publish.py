@@ -55,6 +55,15 @@ def log(msg):
     print(f"[{datetime.now():%H:%M:%S}] {msg}", flush=True)
 
 
+def notify(title, msg):
+    """macOS notification, so a background (launchd) run can still ask for attention."""
+    if sys.platform != "darwin":
+        return
+    esc = lambda x: x.replace("\\", "\\\\").replace('"', '\\"')
+    subprocess.run(["osascript", "-e", f'display notification "{esc(msg)}" with title "{esc(title)}" sound name "Glass"'],
+                   capture_output=True)
+
+
 class C2:
     def __init__(self, base):
         self.base = base.rstrip("/")
@@ -100,6 +109,7 @@ class C2:
         print(f"  Or open: {self.base}/devices?code={code}")
         print("  Give it the Display role.")
         print("=" * 52 + "\n", flush=True)
+        notify("C2 publisher needs approval", f"Approve device code {code} in C2 > Devices (Display role).")
         while True:
             time.sleep(every)
             p = self.req("POST", "/api/auth/device/poll",
@@ -378,6 +388,7 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--site", default="route1rumble")
     ap.add_argument("--export-schedule", action="store_true")
+    ap.add_argument("--pair-only", action="store_true", help="pair with C2 (if needed) and exit")
     ap.add_argument("--title", help="heading for --export-schedule (default: C2 event name)")
     ap.add_argument("--sub", help="subheading for --export-schedule")
     ap.add_argument("--serve", type=int, metavar="PORT", help="also serve the event folder on the local network")
@@ -388,6 +399,7 @@ def main():
     if not (REPO / ".git").exists():
         raise SystemExit(f"Not inside the site repo: {REPO}")
     c2 = C2(a.c2)
+    waited = 0
     while True:
         try:
             try:
@@ -397,10 +409,15 @@ def main():
             ok = c2.authorized()
             break
         except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
-            log(f"Can't reach C2 at {a.c2} ({e}). Is it running? Retrying in 10s.")
+            if waited % 300 == 0:
+                log(f"Can't reach C2 at {a.c2} ({e}). Is it running? Will keep checking every 10s.")
+            waited += 10
             time.sleep(10)
     if not ok:
         c2.pair()
+    if a.pair_only:
+        log("Paired with C2; token saved.")
+        return
     if a.export_schedule:
         export_schedule(c2, SITE, a.title, a.sub)
         return
@@ -417,6 +434,7 @@ def main():
         log(f"Announcer Follow live: field status refreshed every {a.live_interval}s on the LAN.")
     log(f"Watching {a.c2} every {a.interval}s. Ctrl-C to stop.")
     seeded = seed_cache()
+    PENDING.update(push=True, what="startup sync")  # push anything left unpushed by a previous run
     while True:
         try:
             if not publish(build(c2, seeded), a.dry_run):
