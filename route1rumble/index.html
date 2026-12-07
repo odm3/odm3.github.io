@@ -89,6 +89,19 @@ tr.me td{background:color-mix(in srgb,var(--sign) 35%,transparent)}
 @media(prefers-reduced-motion:reduce){.al.flash{animation:none}}
 .seed{flex:none;font-size:13px;font-weight:800;color:var(--mute);padding:0 2px 0 6px}
 .t.tbd{cursor:default;color:var(--mute);text-decoration:none}
+.awards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:14px;margin-top:10px}
+.award{border:2px solid var(--ink);border-radius:12px;padding:14px 16px;background:var(--bg)}
+.award h3{margin:0 0 8px;font-size:18px;font-weight:800;line-height:1.2}
+.award .cat{font-size:13px;color:var(--mute);font-weight:600;margin-bottom:6px}
+.award .w{display:flex;gap:10px;align-items:baseline;padding:6px 0;border-top:1px solid var(--rule)}
+.award .w:first-of-type{border-top:0}
+.award .w button{all:unset;cursor:pointer;font-weight:800;font-size:20px;white-space:nowrap}
+.award .w button:hover{text-decoration:underline}
+.award .w span{font-size:14px;color:var(--mute)}
+.award .w span b{display:block;color:var(--ink);font-size:15px}
+.award.champ{border-color:var(--sign);box-shadow:inset 0 0 0 2px var(--sign)}
+.award.me{background:color-mix(in srgb,var(--sign) 22%,var(--bg))}
+.wonaw{background:var(--sign);color:var(--signink);font-weight:800;padding:1px 8px;border-radius:4px}
 .view{display:none}
 .view.on{display:block}
 .note{color:var(--mute);font-size:14px;margin:8px 0 0}
@@ -119,7 +132,7 @@ td,th{padding:8px 4px}
 </header>
 <div class="bar"><div class="wrap">
 <div class="ctl">
-<div class="seg" id="views" role="group" aria-label="View"><button data-v="matches">Matches</button><button data-v="rankings">Rankings</button><button data-v="solo">Solo</button></div>
+<div class="seg" id="views" role="group" aria-label="View"><button data-v="matches">Matches</button><button data-v="rankings">Rankings</button><button data-v="solo">Solo</button><button data-v="awards" id="awtab" hidden>Awards</button></div>
 <div class="find"><input id="team" list="teamlist" placeholder="Find your team, e.g. 1575V" autocomplete="off" spellcheck="false" aria-label="Team number"><button class="x" id="clr" aria-label="Clear team">×</button></div>
 <datalist id="teamlist"></datalist>
 <div class="seg" id="fields" role="group" aria-label="Field"></div>
@@ -142,6 +155,10 @@ td,th{padding:8px 4px}
 <h2 class="sec">Solo Match Champions standings</h2>
 <div class="scroll"><table><thead><tr><th>Rank</th><th>Team</th><th class="n">Driver</th><th class="n">Auto</th><th class="n hide-s">Attempts</th></tr></thead><tbody id="so"></tbody></table></div>
 <p class="note">Best driver-controlled and autonomous solo scores, in Competition Control's ranking order.</p>
+</section>
+<section class="view" id="v-awards">
+<h2 class="sec">Awards <span id="aw-note"></span></h2>
+<div class="awards" id="aw"></div>
 </section>
 </main>
 <footer class="wrap">Times are scheduled times and can drift as the day runs, so listen for queue calls. Scores appear once the head referee commits them. <span id="upd"></span> · <a href="announcer.html">Announcer view</a></footer>
@@ -221,9 +238,10 @@ const r=rec(team);
 const left=mine.find(m=>!sc(m.id));
 s.innerHTML=`<span class="tag">${esc(team)}</span>`+(nm(team)?`<span><b>${esc(nm(team))}</b></span>`:"")+
 (r&&r.n>0?`<span>Rank <b>${esc(r.rank)}</b> · ${esc(r.w)}-${esc(r.l)}-${esc(r.t)}</span>`:`<span><b>${q.length}</b> qualification matches</span>`)+
-(left?`<span>Next unscored: <b>${esc(left.id)}</b>${left.time?` at ${esc(left.time)}`:""}, ${esc(FIELDS[left.f]||"")}, ${left.red.includes(team)?"red":"blue"}</span>`:`<span>All matches scored</span>`);
+(D.awards||[]).filter(w=>w.teams.includes(team)).map(w=>`<span class="wonaw">${esc(w.name)}</span>`).join("")+
+(D.final?"":left?`<span>Next unscored: <b>${esc(left.id)}</b>${left.time?` at ${esc(left.time)}`:""}, ${esc(FIELDS[left.f]||"")}, ${left.red.includes(team)?"red":"blue"}</span>`:`<span>All matches scored</span>`);
 s.classList.add("on")}else s.classList.remove("on");
-paintScores();
+paintScores();paintAwards();
 }
 function setHash(){const h=view!="matches"?view:team;const want=h?"#"+h:"";if(location.hash!=want)history.replaceState(null,"",want||location.pathname+location.search)}
 function setTeam(t,scroll){
@@ -233,7 +251,7 @@ if(team)$("team").value=team;
 render();setHash();
 if(scroll&&team&&view=="matches"){const n=rows.find(el=>!el.classList.contains("hide")&&!sc(el.dataset.i))||rows.find(el=>!el.classList.contains("hide"));n&&n.scrollIntoView({block:"start"})}
 }
-function fromHash(){const h=decodeURIComponent(location.hash.slice(1));if(["rankings","solo","matches"].includes(h)){view=h;render()}else{view="matches";setTeam(h)}}
+function fromHash(){const h=decodeURIComponent(location.hash.slice(1));if(["rankings","solo","matches","awards"].includes(h)){view=h;render()}else{view="matches";setTeam(h)}}
 $("team").addEventListener("input",e=>{const v=e.target.value.toUpperCase().trim();if(TEAMS.includes(v)){setTeam(v,true)}else if(team){team="";render();setHash()}});
 $("team").addEventListener("keydown",e=>{if(e.key=="Enter"){const v=e.target.value.toUpperCase().trim();const hit=TEAMS.find(t=>t==v)||TEAMS.find(t=>t.startsWith(v));if(hit){e.target.value=hit;setTeam(hit,true);e.target.blur()}}});
 $("clr").addEventListener("click",()=>{$("team").value="";setTeam("");$("team").focus()});
@@ -247,7 +265,10 @@ let checked=null;
 function paintLive(){const u=D.updated?new Date(D.updated):null;const lp=$("livep");if(!u){lp.textContent="";return}
 const t=x=>x.toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});
 const stale=checked&&Date.now()-checked>5*60000;lp.classList.toggle("stale",!!stale);
-lp.innerHTML=`<i></i>${stale?"Offline? Last checked "+esc(t(new Date(checked))):"Live"} · scores updated ${esc(t(u))} · refreshes every minute`}
+lp.innerHTML=D.final?`<i></i>Final results · published ${esc(t(u))}`:`<i></i>${stale?"Offline? Last checked "+esc(t(new Date(checked))):"Live"} · scores updated ${esc(t(u))} · refreshes every minute`}
+function paintAwards(){const A=D.awards||[];$("awtab").hidden=!A.length;
+$("aw").innerHTML=A.length?A.map(w=>`<div class="award${/champion/i.test(w.name)?" champ":""}${team&&w.teams.includes(team)?" me":""}"><div class="cat">${esc(w.category)}</div><h3>${esc(w.name)}</h3>${w.teams.map(t=>{const k=(D.teams||{})[t]||{};return `<div class="w"><button data-t="${esc(t)}">${esc(t)}</button><span><b>${esc(k.name||"")}</b>${esc([k.org,k.city].filter(Boolean).join(" · "))}</span></div>`}).join("")}</div>`).join(""):`<p class="note">Awards appear here after the ceremony.</p>`;
+$("aw-note").textContent=D.final?"· final":"";}
 const pull=()=>R.load(d=>{if(d&&d.updated){D=d;checked=Date.now()}render()});
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState=="visible")pull()});
 setInterval(paintLive,30000);

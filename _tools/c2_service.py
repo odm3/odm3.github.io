@@ -6,6 +6,7 @@
     c2-results status                running? which event? LAN addresses, last log lines
     c2-results logs                  follow the log (Ctrl-C stops watching, not the publisher)
     c2-results pair                  re-pair with C2 now (forget the saved device token)
+    c2-results final [site]          after awards: stop the service, publish award winners, mark results final
 
   macOS/Linux: _tools/c2-results ...     Windows: _tools\\c2-results ...
   C2 on another port: set C2_URL, e.g. C2_URL=http://localhost:53300
@@ -298,6 +299,17 @@ def cmd_logs():
             print()
 
 
+def cmd_final(site="route1rumble"):
+    c2 = os.environ.get("C2_URL", "http://localhost:53243")
+    if running():
+        remove()
+        print("Stopped the background publisher.")
+    r = subprocess.run([sys.executable, str(PUBLISHER), "--site", site, "--c2", c2, "--final"])
+    if r.returncode == 0:
+        print(f"Final results with awards published for '{site}'. Live in about a minute.")
+    sys.exit(r.returncode)
+
+
 def cmd_pair():
     was = running()
     if was:
@@ -312,12 +324,15 @@ def cmd_pair():
 
 def main():
     args = sys.argv[1:]
-    cmds = {"start": cmd_start, "stop": cmd_stop, "status": cmd_status, "logs": cmd_logs, "pair": cmd_pair}
+    cmds = {"start": cmd_start, "stop": cmd_stop, "status": cmd_status, "logs": cmd_logs, "pair": cmd_pair,
+            "final": cmd_final}
     if not args or args[0] not in cmds:
         print(__doc__.strip())
         sys.exit(1)
     if args[0] == "start":
         cmd_start(*args[1:3])
+    elif args[0] == "final":
+        cmd_final(*args[1:2])
     else:
         cmds[args[0]]()
 

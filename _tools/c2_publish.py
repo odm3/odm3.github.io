@@ -20,6 +20,9 @@ New event:
   cp -r route1rumble myevent         (then)
   python3 _tools/c2_publish.py --site myevent --export-schedule
 
+After the awards ceremony:
+  python3 _tools/c2_publish.py --final     publish award winners, mark results final
+
 Options:
   --site DIR       event folder under the repo root (default route1rumble)
   --export-schedule  write DIR/schedule.js from C2's current schedule and exit
@@ -194,6 +197,9 @@ def seed_cache():
 LIVE_REF = {"fields": [], "names": {}}  # refreshed by build(); read by the live thread
 
 
+PUBLISH_AWARDS = {"on": False}  # set by --publish-awards / --final; off during events so the ceremony isn't spoiled
+
+
 def build(c2, seeded=None):
     seeded = seeded or {}
     fields = {f["id"]: f for f in c2.get("/api/fields") or []}
@@ -270,7 +276,12 @@ def build(c2, seeded=None):
                       "blue": [t["team"] for t in m.get("teams", []) if t.get("group") == "Blue"],
                       "rs": rs, "bs": bs})
     elims.sort(key=lambda e: (rorder.get(e["round"], 9), e["series"] or 0, e["game"] or 0))
-    return {"scores": scores, "alliance": ar, "solo": sr, "teams": teams, "elims": elims}
+    out = {"scores": scores, "alliance": ar, "solo": sr, "teams": teams, "elims": elims}
+    if PUBLISH_AWARDS["on"]:
+        out["awards"] = [{"name": w.get("name", ""), "category": w.get("category", ""), "teams": w.get("teams") or []}
+                         for w in (c2.get("/api/awards") or []) if w.get("teams")]
+        out["final"] = True
+    return out
 
 
 SCHEDULE_HELPERS = r'''window.R1R.matches=window.R1R.raw.split("|").map(function(s){var a=s.split(","),t=a[1].replace(/[AP]M/,"").split(":").map(Number),pm=/PM$/.test(a[1]);return{id:a[0],time:a[1].replace(/(AM|PM)/," $1"),min:((t[0]%12)+(pm?12:0))*60+t[1],f:+a[2],red:[a[3],a[4]],blue:[a[5],a[6]]}});
@@ -467,11 +478,16 @@ def main():
     ap.add_argument("--pair-only", action="store_true", help="pair with C2 (if needed) and exit")
     ap.add_argument("--log", help="append output to this file (used by the background service)")
     ap.add_argument("--allow-sleep", action="store_true", help="don't keep the computer awake while publishing")
+    ap.add_argument("--final", action="store_true",
+                    help="after awards: publish award winners and mark results final, then exit (implies --once)")
     ap.add_argument("--title", help="heading for --export-schedule (default: C2 event name)")
     ap.add_argument("--sub", help="subheading for --export-schedule")
     ap.add_argument("--serve", type=int, metavar="PORT", help="also serve the event folder on the local network")
     ap.add_argument("--live-interval", type=int, default=5, help="seconds between field status checks with --serve (default 5)")
     a = ap.parse_args()
+    if a.final:
+        a.once = True
+        PUBLISH_AWARDS["on"] = True
     if a.log:
         Path(a.log).parent.mkdir(parents=True, exist_ok=True)
         sys.stdout = sys.stderr = open(a.log, "a", buffering=1, encoding="utf-8")
