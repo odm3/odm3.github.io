@@ -478,6 +478,8 @@ def main():
     ap.add_argument("--pair-only", action="store_true", help="pair with C2 (if needed) and exit")
     ap.add_argument("--log", help="append output to this file (used by the background service)")
     ap.add_argument("--allow-sleep", action="store_true", help="don't keep the computer awake while publishing")
+    ap.add_argument("--reopen", action="store_true",
+                    help="allow normal publishing again after --final (drops awards and the final flag)")
     ap.add_argument("--final", action="store_true",
                     help="after awards: publish award winners and mark results final, then exit (implies --once)")
     ap.add_argument("--title", help="heading for --export-schedule (default: C2 event name)")
@@ -520,6 +522,14 @@ def main():
         return
     if not (SITE / "schedule.js").exists():
         raise SystemExit(f"{a.site}/schedule.js not found. Run with --export-schedule first.")
+    try:
+        is_final = json.loads((SITE / "data.json").read_text(encoding="utf-8")).get("final")
+    except (OSError, ValueError):
+        is_final = False
+    if is_final and not a.final and not a.reopen:
+        log(f"{a.site} results are marked final (awards published). Not publishing, so they aren't overwritten. "
+            "Use --final to republish final results, or --reopen to resume normal publishing.")
+        return
     if not a.once and not single_instance():
         log("Another publisher is already running on this computer (a Terminal window or the background "
             "service). Stop it first: Ctrl-C in its window, or 'c2-results stop'. Exiting.")
