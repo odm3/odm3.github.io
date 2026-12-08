@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Event Announcer</title>
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0f1012);--ink:light-dark(#111214,#f3f3f1);--mute:light-dark(#5d6168,#a4a8ae);--rule:light-dark(#e3e4e6,#2a2c30);--sign:#ffcc00}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 Overpass,system-ui,sans-serif}
+main{max-width:760px;margin:0 auto;padding:40px max(16px,4vw)}
+h1{font-size:clamp(32px,5vw,44px);line-height:1.05;margin:0 0 6px;letter-spacing:-.02em}
+p{color:var(--mute);margin:0 0 24px}
+a.ev{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 16px;padding:14px 16px;border:2px solid var(--ink);border-radius:12px;margin-bottom:12px;color:var(--ink);text-decoration:none}
+a.ev:hover,a.ev:focus-visible{background:color-mix(in srgb,var(--sign) 30%,var(--bg));outline:none}
+a.ev b{font-size:20px;font-weight:800}
+a.ev span{color:var(--mute);font-size:15px}
+a.ev code{font:600 15px Overpass,monospace;align-self:center;white-space:nowrap}
+.st{grid-column:1/-1}
+</style>
+</head>
+<body>
+<main>
+<h1>Event announcer</h1>
+<p>Pick an event, or go straight to <code>/&lt;event code&gt;</code>.</p>
+<div id="list">Loading events…</div>
+</main>
+<script>
+{
+const RES="https://results.blackmathnerd.app/";
+const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+fetch(RES+"events.json",{cache:"no-store"}).then(r=>r.json()).then(list=>{
+  list=(list||[]).slice().sort((a,b)=>String(b.date).localeCompare(String(a.date)));
+  document.getElementById("list").innerHTML=list.length?list.map(e=>`<a class="ev" href="/${encodeURIComponent(e.code||e.slug)}"><b>${esc(e.title)}</b><code>${esc(e.code||e.slug)}</code><span class="st">${esc([e.sub,e.date,e.status=="final"?"Final results":"Live"].filter(Boolean).join(" · "))}</span></a>`).join(""):"No events yet.";
+}).catch(()=>{document.getElementById("list").textContent="Couldn't load the event list."});
+}
+</script>
+</body>
+</html>

@@ -199,6 +199,7 @@ def seed_cache():
 LIVE_REF = {"fields": [], "names": {}}  # refreshed by build(); read by the live thread
 
 
+SITE_FINAL = {"on": False}
 PUBLISH_AWARDS = {"on": False}  # set by --publish-awards / --final; off during events so the ceremony isn't spoiled
 
 
@@ -283,6 +284,8 @@ def build(c2, seeded=None):
         out["awards"] = [{"name": w.get("name", ""), "category": w.get("category", ""), "teams": w.get("teams") or []}
                          for w in (c2.get("/api/awards") or []) if w.get("teams")]
         out["final"] = True
+        if SITE_FINAL["on"]:
+            update_registry(SITE.name, {}, status="final")
     return out
 
 
@@ -321,9 +324,29 @@ def export_schedule(c2, site, title=None, sub=None):
           ",raw:" + json.dumps("|".join(rows)) + "};\n" + SCHEDULE_HELPERS)
     site.mkdir(parents=True, exist_ok=True)
     (site / "schedule.js").write_text(js, encoding="utf-8")
+    update_registry(site.name, {"code": ev.get("eventManagementSystemEventSku") or None, "id": ev.get("id"),
+                                "title": meta["title"], "sub": meta["sub"], "date": first.strftime("%Y-%m-%d")})
     log(f"Wrote {site.name}/schedule.js: {len(rows)} matches on {len(used)} fields"
         + (f"; skipped {', '.join(skipped)}" if skipped else ""))
     log("Check the pages locally, then commit and push it yourself (the schedule never auto-publishes).")
+
+
+def update_registry(slug, info, status=None):
+    """events.json at the repo root lists every event so /<event code> routes (announcer, results) can find it."""
+    path = REPO / "events.json"
+    try:
+        events = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        events = []
+    e = next((x for x in events if x.get("slug") == slug), None)
+    if e is None:
+        e = {"slug": slug, "status": "live"}
+        events.append(e)
+    e.update({k: v for k, v in info.items() if v})
+    if status:
+        e["status"] = status
+    path.write_text("[\n" + ",\n".join("  " + json.dumps(x) for x in events) + "\n]\n", encoding="utf-8")
+    log(f"events.json: {slug} registered as /{e.get('code') or slug}. Run _tools/build_announce.py, then commit.")
 
 
 def git(*args):
@@ -363,7 +386,7 @@ def publish(payload, dry):
         PENDING["push"] = False
         return True
     git("pull", "-q", "--rebase", "--autostash")
-    git("add", str(OUT.relative_to(REPO)))
+    git("add", str(OUT.relative_to(REPO)), "events.json")
     c = git("commit", "-q", "-m", f"{SITE.name}: {PENDING['what']} ({n} scored)")
     out = c.stdout + c.stderr
     if c.returncode != 0 and "nothing to commit" not in out and "no changes added" not in out:
@@ -519,6 +542,7 @@ def main():
     if a.final:
         a.once = True
         PUBLISH_AWARDS["on"] = True
+        SITE_FINAL["on"] = True
     if a.log:
         Path(a.log).parent.mkdir(parents=True, exist_ok=True)
         sys.stdout = sys.stderr = open(a.log, "a", buffering=1, encoding="utf-8")
