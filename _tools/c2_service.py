@@ -12,6 +12,7 @@
 
   macOS/Linux: _tools/c2-results ...     Windows: _tools\\c2-results ...
   C2 on another port: set C2_URL, e.g. C2_URL=http://localhost:53300
+  Match control off for this run: C2_CONTROL=off c2-results start
 
 While started it restarts itself if it crashes, keeps running after the terminal closes,
 starts again at login, and keeps the computer from idle-sleeping. "stop" undoes all of that.
@@ -96,7 +97,10 @@ def lan_urls(port):
 
 
 def publisher_args(site, port, c2):
-    return [str(PUBLISHER), "--site", site, "--serve", str(port), "--c2", c2, "--log", str(LOG)]
+    args = [str(PUBLISHER), "--site", site, "--serve", str(port), "--c2", c2, "--log", str(LOG)]
+    if os.environ.get("C2_CONTROL", "").lower() in ("off", "0", "no"):
+        args.append("--no-control")
+    return args
 
 
 def ps(script):
