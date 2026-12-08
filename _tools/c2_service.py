@@ -7,6 +7,8 @@
     c2-results logs                  follow the log (Ctrl-C stops watching, not the publisher)
     c2-results pair                  re-pair with C2 now (forget the saved device token)
     c2-results final [site]          after awards: stop the service, publish award winners, mark results final
+    c2-results pair-control          pair the announcer match-control device (approve it as Head Referee)
+    c2-results set-pin               set the PIN the announcer types to start/stop matches
 
   macOS/Linux: _tools/c2-results ...     Windows: _tools\\c2-results ...
   C2 on another port: set C2_URL, e.g. C2_URL=http://localhost:53300
@@ -310,6 +312,21 @@ def cmd_final(site="route1rumble"):
     sys.exit(r.returncode)
 
 
+def cmd_pair_control():
+    c2 = os.environ.get("C2_URL", "http://localhost:53243")
+    r = subprocess.run([sys.executable, str(PUBLISHER), "--c2", c2, "--pair-control"])
+    if r.returncode == 0:
+        print("Next: c2-results set-pin (if you haven't), then c2-results start to turn match control on.")
+    sys.exit(r.returncode)
+
+
+def cmd_set_pin():
+    r = subprocess.run([sys.executable, str(PUBLISHER), "--set-control-pin"])
+    if r.returncode == 0 and running():
+        print("Restart the publisher to pick it up: c2-results start [site]")
+    sys.exit(r.returncode)
+
+
 def cmd_pair():
     was = running()
     if was:
@@ -325,7 +342,7 @@ def cmd_pair():
 def main():
     args = sys.argv[1:]
     cmds = {"start": cmd_start, "stop": cmd_stop, "status": cmd_status, "logs": cmd_logs, "pair": cmd_pair,
-            "final": cmd_final}
+            "final": cmd_final, "pair-control": cmd_pair_control, "set-pin": cmd_set_pin}
     if not args or args[0] not in cmds:
         print(__doc__.strip())
         sys.exit(1)

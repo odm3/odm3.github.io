@@ -68,6 +68,14 @@ button#follow[aria-pressed=true]::before{content:"";display:inline-block;width:9
 .now .run{border-color:var(--red);color:var(--red)}
 .now .q{border-color:var(--ink)}
 .now .done{opacity:.55}
+.ctrl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:14px;padding:10px 12px;border:2px dashed var(--ink);border-radius:12px}
+.ctrl[hidden]{display:none}
+.ctrl .cf{font-weight:800;margin-right:6px}
+.ctrl .cf span{font-weight:400;color:var(--mute)}
+.ctrl button.danger{border-color:var(--red);color:var(--red)}
+.ctrl button.danger:not(:disabled):hover{background:var(--red);color:#fff}
+.ctrl .cmsg{font-size:15px;color:var(--mute)}
+.ctrl .cmsg.err{color:var(--red);font-weight:600}
 .keys{color:var(--mute);font-size:14px;padding-bottom:24px}
 @media(max-width:760px){
 .alls{grid-template-columns:minmax(0,1fr)}
@@ -93,6 +101,15 @@ button#follow[aria-pressed=true]::before{content:"";display:inline-block;width:9
 </div>
 <div class="now" id="now" aria-label="Matches on the fields now"></div>
 <div class="mh"><div class="mname"><mark id="mn"></mark></div><div class="meta" id="meta"></div><div class="status" id="st"></div></div>
+<div class="ctrl" id="ctrl" hidden>
+<span class="cf" id="cfield"></span>
+<button data-a="load">Load on field</button>
+<button data-a="start" class="go">Start</button>
+<button data-a="end">End period</button>
+<button data-a="abort" class="danger">Abort</button>
+<button data-a="clear">Clear field</button>
+<span class="cmsg" id="cmsg" role="status" aria-live="polite"></span>
+</div>
 <div class="alls">
 <section class="al r"><h2><span>Red alliance<span id="rseed"></span></span> <b id="rs"></b></h2><div id="red"></div></section>
 <section class="al b"><h2><span>Blue alliance<span id="bseed"></span></span> <b id="bs"></b></h2><div id="blue"></div></section>
@@ -127,7 +144,7 @@ $("meta").innerHTML=`${esc(FIELDS[m.f]||"")}${m.elim?` <span>· ${esc(RL[m.round
 $("rseed").textContent=m.elim&&m.rs?` · Seed ${m.rs}`:"";$("bseed").textContent=m.elim&&m.bs?` · Seed ${m.bs}`:"";
 const lv=liveFor(m.id);
 $("st").textContent=lv?{running:"On the field now",queued:"Queued on the field",done:"Just finished"}[lv.state]:(s?"Scored":"Not scored yet");
-paintNow();
+paintNow();paintCtrl();
 const tbd=`<div class="tm"><div class="nm">To be decided</div><div class="org">Filled in when the earlier round finishes</div></div>`;
 $("red").innerHTML=m.red.length?m.red.map(card).join(""):tbd;
 $("blue").innerHTML=m.blue.length?m.blue.map(card).join(""):tbd;
@@ -156,6 +173,34 @@ const done=new Set(rows.filter(x=>x.state=="done").map(x=>x.i));
 const L=list();return L.find(i=>!sc(M[i].id)&&!done.has(i))??firstUnscored();
 }
 function track(){if(!follow)return;const t=target();if(t!=null&&t!=cur){cur=t;show()}}
+let CTRL=false;
+const probeCtrl=()=>fetch("/control/state",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(j=>{CTRL=!!(j&&Array.isArray(j.fields));paintCtrl()}).catch(()=>{CTRL=false;paintCtrl()});
+const SL={queued:"loaded, waiting to start",running:"running",done:"finished"};
+function ctrlInfo(){const m=M[cur];if(!m)return null;const field=FIELDS[m.f]||"";const row=(LIVE?(LIVE.fields||[]):[]).find(x=>x.field==field)||null;
+const here=!!row&&row.match==m.id;const pause=!!row&&row.state=="running"&&row.phase=="pause";return{m,field,row,here,pause}}
+function paintCtrl(){const c=$("ctrl");c.hidden=!CTRL;if(!CTRL)return;const i=ctrlInfo();if(!i)return;const{m,field,row,here,pause}=i;
+$("cfield").innerHTML=`${esc(field)}: <span>${row&&row.match?esc(row.match)+" "+esc(pause?"between periods":SL[row.state]||row.state):"empty"}</span>`;
+const st=row?row.state:"empty",en={
+load:!(st=="running")&&!(here&&st=="queued"),
+start:here&&(st=="queued"||pause),
+end:here&&st=="running"&&!pause,
+abort:here&&(st=="queued"||st=="running"),
+clear:!!row&&(st=="done"||st=="queued")};
+c.querySelectorAll("button[data-a]").forEach(b=>{b.disabled=!en[b.dataset.a]});
+c.querySelector('[data-a="start"]').textContent=pause?"Start next period":"Start";
+c.querySelector('[data-a="load"]').textContent=`Load ${m.id} on ${field}`}
+async function control(a){const i=ctrlInfo();if(!i)return;const{m,field,row}=i;
+if(a=="abort"&&!confirm(`Abort ${m.id} on ${field}? The match stops immediately.`))return;
+if(a=="load"&&row&&row.match&&row.match!=m.id&&row.state=="queued"&&!confirm(`${row.match} is loaded on ${field}. Replace it with ${m.id}?`))return;
+let pin=null;try{pin=sessionStorage.getItem("r1r-pin")}catch(e){}
+if(!pin){pin=prompt("Match control PIN");if(!pin)return}
+const msg=$("cmsg");msg.className="cmsg";msg.textContent="Sending…";
+try{const r=await fetch("/control/"+a,{method:"POST",headers:{"Content-Type":"application/json","X-Control-Pin":pin},body:JSON.stringify({field,match:m.id})});
+const j=await r.json().catch(()=>({}));
+if(r.ok){try{sessionStorage.setItem("r1r-pin",pin)}catch(e){}msg.textContent=j.message||"Done."}
+else{if(r.status==401){try{sessionStorage.removeItem("r1r-pin")}catch(e){}}msg.className="cmsg err";msg.textContent=j.error||("Failed ("+r.status+")")}}
+catch(e){msg.className="cmsg err";msg.textContent="Couldn't reach the publisher."}
+setTimeout(pollLive,400);setTimeout(pollLive,1500)}
 function paintNow(){const rows=LIVE?(LIVE.fields||[]):[];$("now").innerHTML=rows.filter(x=>x.match).map(x=>`<button class="${x.state=="running"?"run":x.state=="queued"?"q":"done"}" data-m="${esc(x.match)}">${esc(x.field)}<b>${esc(x.match)}</b>&nbsp;${x.state=="running"?"running":x.state=="queued"?"queued":"done"}</button>`).join("")}
 function step(d){manual();const L=list(),p=L.indexOf(cur);const n=L[Math.max(0,Math.min(L.length-1,p+d))];if(n!=null){cur=n;show()}}
 function firstUnscored(){const L=list();return L.find(i=>!sc(M[i].id))??L[L.length-1]}
@@ -177,6 +222,8 @@ const fromHash=()=>{const h=decodeURIComponent(location.hash.slice(1)).toUpperCa
 window.addEventListener("hashchange",()=>{const before=cur;if(fromHash()&&cur!=before){manual();show()}});
 let first=true;
 const pull=()=>R.load(d=>{D=d;mergeElims();if(first){first=false;if(HASH0&&fromHash())setFollow(false);else{let saved=null;try{saved=localStorage.getItem("r1r-ann-cur")}catch(e){}cur=saved!=null&&M[+saved]?+saved:firstUnscored()}}track();show()});
+$("ctrl").addEventListener("click",e=>{const b=e.target.closest("button[data-a]");if(b&&!b.disabled)control(b.dataset.a)});
+probeCtrl();setInterval(probeCtrl,30000);
 const pollLive=()=>fetch("live.json?t="+Date.now(),{cache:"no-store"}).then(r=>r.ok?r.json():null).then(j=>{LIVE=j&&j.updated&&Date.now()-Date.parse(j.updated)<90000?j:null}).catch(()=>{LIVE=null}).then(()=>{track();if(!first)show()});
 setFollow(follow);
 pull();pollLive();

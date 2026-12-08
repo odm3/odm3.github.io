@@ -98,9 +98,11 @@ def keep_awake():
 
 
 class C2:
-    def __init__(self, base):
+    def __init__(self, base, token_file=None, name="Score publisher", role="Display"):
         self.base = base.rstrip("/")
-        self.token = TOKEN_FILE.read_text(encoding="utf-8").strip() if TOKEN_FILE.exists() else ""
+        self.token_file = token_file or TOKEN_FILE
+        self.name, self.role = name, role
+        self.token = self.token_file.read_text(encoding="utf-8").strip() if self.token_file.exists() else ""
 
     def req(self, method, path, body=None, auth=True):
         data = json.dumps(body).encode() if body is not None else None
@@ -130,7 +132,7 @@ class C2:
 
     def pair(self):
         start = self.req("POST", "/api/auth/device/start", {
-            "humanName": "Score publisher",
+            "humanName": self.name,
             "deviceId": str(uuid.uuid4()),
             "kiosk": False,
         }, auth=False)
@@ -140,9 +142,9 @@ class C2:
         print("\n" + "=" * 52)
         print(f"  Approve this device in C2 > Devices:  {code}")
         print(f"  Or open: {self.base}/devices?code={code}")
-        print("  Give it the Display role.")
+        print(f"  Give it the {self.role} role.")
         print("=" * 52 + "\n", flush=True)
-        notify("C2 publisher needs approval", f"Approve device code {code} in C2 > Devices (Display role).")
+        notify(f"C2 {self.name} needs approval", f"Approve device code {code} in C2 > Devices ({self.role} role).")
         while True:
             time.sleep(every)
             p = self.req("POST", "/api/auth/device/poll",
@@ -155,12 +157,12 @@ class C2:
                 if not tok:
                     raise SystemExit("Approved, but C2 returned no token:\n" + json.dumps(p)[:500])
                 self.token = tok
-                TOKEN_FILE.write_text(tok, encoding="utf-8")
+                self.token_file.write_text(tok, encoding="utf-8")
                 try:
-                    os.chmod(TOKEN_FILE, 0o600)
+                    os.chmod(self.token_file, 0o600)
                 except OSError:
                     pass
-                log("Approved. Token saved to ~/.c2_publish_token")
+                log(f"Approved. Token saved to {self.token_file}")
                 return
 
 
@@ -376,6 +378,20 @@ def publish(payload, dry):
     return True
 
 
+def timer_state(t):
+    """Field timer state, matching C2's own rules: a loaded match sits on a Wait component at index 0."""
+    if not t or not t.get("matchId"):
+        return "empty"
+    if t.get("isComplete"):
+        return "done"
+    cur = t.get("currentComponent") or {}
+    if (t.get("index") or 0) == 0 and (not cur or cur.get("type") == "Wait"):
+        return "waiting"
+    if cur.get("type") == "Wait":
+        return "paused"
+    return "running"
+
+
 def live_loop(c2, site, every):
     """Every few seconds, write site/live.json with the match loaded on each field.
     Local only (never committed); the announcer's Follow live reads it on the LAN."""
@@ -390,14 +406,13 @@ def live_loop(c2, site, every):
                 mid = t.get("matchId")
                 if not mid:
                     continue
-                if t.get("isComplete"):
-                    state = "done"
-                elif (t.get("index") or 0) == 0 and not t.get("currentComponent"):
-                    state = "queued"
-                else:
-                    state = "running"
+                state = timer_state(t)
+                cur = t.get("currentComponent") or {}
                 rows.append({"field": f.get("name", ""), "match": LIVE_REF["names"].get(str(mid), ""),
-                             "state": state, "started": st.get("startedAt")})
+                             "state": {"waiting": "queued", "paused": "running"}.get(state, state),
+                             "phase": cur.get("mode") or ("pause" if state == "paused" else None),
+                             "left": (st.get("currentComponentStatus") or {}).get("millisecondsLeft"),
+                             "started": st.get("startedAt")})
             tmp.write_text(json.dumps({"updated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                                        "fields": rows}, separators=(",", ":")), encoding="utf-8")
             os.replace(tmp, out)
@@ -425,7 +440,7 @@ def single_instance():
         return False
 
 
-def serve(site, port):
+def serve(site, port, control=None):
     """Serve the event folder on the tournament network so devices without internet can use it."""
     import functools
     import socket
@@ -439,6 +454,16 @@ def serve(site, port):
         def end_headers(self):
             self.send_header("Cache-Control", "no-store")
             super().end_headers()
+
+        def do_GET(self):
+            if self.path.startswith("/control"):
+                return control.handle(self) if control else self.send_error(404)
+            return super().do_GET()
+
+        def do_POST(self):
+            if control and self.path.startswith("/control/"):
+                return control.handle(self)
+            self.send_error(404)
 
     try:
         httpd = ThreadingHTTPServer(("0.0.0.0", port), functools.partial(Quiet, directory=str(site)))
@@ -486,6 +511,10 @@ def main():
     ap.add_argument("--sub", help="subheading for --export-schedule")
     ap.add_argument("--serve", type=int, metavar="PORT", help="also serve the event folder on the local network")
     ap.add_argument("--live-interval", type=int, default=5, help="seconds between field status checks with --serve (default 5)")
+    ap.add_argument("--pair-control", action="store_true",
+                    help="pair the announcer match-control device (Head Referee role) and exit")
+    ap.add_argument("--set-control-pin", action="store_true", help="set the PIN for announcer match control and exit")
+    ap.add_argument("--no-control", action="store_true", help="don't offer announcer match control even if set up")
     a = ap.parse_args()
     if a.final:
         a.once = True
@@ -497,6 +526,11 @@ def main():
     SITE = REPO / a.site
     if not (REPO / ".git").exists():
         raise SystemExit(f"Not inside the site repo: {REPO}")
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import c2_control
+    if a.set_control_pin:
+        c2_control.set_pin()
+        return
     c2 = C2(a.c2)
     waited = 0
     while True:
@@ -516,6 +550,14 @@ def main():
         c2.pair()
     if a.pair_only:
         log("Paired with C2; token saved.")
+        return
+    if a.pair_control:
+        ctl = C2(a.c2, c2_control.CONTROL_TOKEN, name="Announcer control", role="Head Referee")
+        if not ctl.authorized():
+            ctl.pair()
+        log("Announcer control device paired.")
+        if not c2_control.pin_is_set():
+            log("Now set a PIN: --set-control-pin (or c2-results set-pin)")
         return
     if a.export_schedule:
         export_schedule(c2, SITE, a.title, a.sub)
@@ -537,7 +579,12 @@ def main():
         return
     if not a.once and not a.allow_sleep and keep_awake():
         log("Keeping this computer awake while publishing.")
-    if a.serve and serve(SITE, a.serve):
+    control = None
+    if a.serve and not a.no_control and c2_control.ready():
+        control = c2_control.Controller(C2(a.c2, c2_control.CONTROL_TOKEN, name="Announcer control",
+                                           role="Head Referee"), log, timer_state)
+        log("Announcer match control is ON (PIN required). Disable with --no-control.")
+    if a.serve and serve(SITE, a.serve, control):
         try:
             build(c2)  # prime field and match names for the live thread
         except Exception:
