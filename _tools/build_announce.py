@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the stand-alone announcer site (announce.blackmathnerd.app) from the event announcer page.
+"""Build the stand-alone announcer site (announcers.blackmathnerd.app) from the event announcer page.
 
     python3 _tools/build_announce.py            # after changing announcer.html or events.json
 
