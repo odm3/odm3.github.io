@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Event Results</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday directory: find your event fast, on a phone, in a gym
+   IDEA a highway exit list: big event names, the code like an exit number, live events flagged in sign yellow
+   PICTURE the event list itself; live events lead in a yellow band, past events below as a dated list
+   COLOUR white ground, near-black ink, sign yellow for live, alliance red/blue only as small accents
+   TYPE Overpass 800 for names and codes, Overpass for text
+   LAYOUT title, search, live band, past list; phone: one column, same order */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#111214);--ink:light-dark(#111214,#f3f3f1);--mute:light-dark(#5d6168,#a4a8ae);--rule:light-dark(#e3e4e6,#2a2c30);--sign:#ffcc00;--signink:#111214;--panel:light-dark(#f5f5f4,#1a1b1e)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 Overpass,system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:960px;margin:0 auto;padding-left:max(16px,4vw);padding-right:max(16px,4vw)}
+header{padding-top:clamp(28px,5vw,56px);padding-bottom:18px}
+h1{font-weight:800;font-size:clamp(34px,6vw,52px);line-height:1.05;letter-spacing:-.02em;margin:0}
+.sub{color:var(--mute);margin:6px 0 0}
+.find{margin-top:18px;max-width:420px}
+.find input{width:100%;height:48px;font:600 17px Overpass,sans-serif;padding:0 14px;border:2px solid var(--ink);border-radius:8px;background:var(--bg);color:var(--ink)}
+.find input:focus{outline:3px solid var(--sign);outline-offset:1px}
+.live{background:var(--sign);color:var(--signink);padding-block:clamp(18px,3vw,28px)}
+.live h2,.past h2{font-size:20px;font-weight:800;margin:0 0 10px}
+.ev{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;align-items:baseline;padding:14px 0;border-top:1px solid var(--rule)}
+.live .ev{border-top-color:rgba(17,18,20,.25)}
+.ev:first-of-type{border-top:0}
+.ev a.name{font-weight:800;font-size:clamp(20px,2.6vw,26px);line-height:1.15;color:inherit;text-decoration:none}
+.ev a.name:hover,.ev a.name:focus-visible{text-decoration:underline;outline:none}
+.ev .code{font-weight:800;font-size:15px;white-space:nowrap;border:2px solid currentColor;border-radius:6px;padding:0 8px}
+.ev .meta{font-size:15px;color:var(--mute)}
+.live .ev .meta{color:rgba(17,18,20,.75)}
+.ev .links{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px 18px;font-size:15px;font-weight:600}
+.ev .links a{color:inherit}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#c81e2a;margin-right:8px;vertical-align:1px}
+.past{padding-block:clamp(22px,4vw,40px)}
+.empty{color:var(--mute)}
+#up{padding-bottom:0}
+footer{border-top:1px solid var(--rule);padding-block:20px;color:var(--mute);font-size:14px}
+@media(max-width:600px){.ev{grid-template-columns:minmax(0,1fr)}.ev .code{justify-self:start}}
+</style>
+</head>
+<body>
+<header class="wrap">
+<h1>Event results</h1>
+<p class="sub">Match schedules, live scores, rankings and awards for robotics events. Pick your event, or go straight to <b>/&lt;event code&gt;</b>.</p>
+<div class="find"><input id="q" type="search" placeholder="Search events or codes" aria-label="Search events" autocomplete="off"></div>
+</header>
+<section class="live" id="live" hidden><div class="wrap"><h2><span class="dot"></span>Happening now</h2><div id="livel"></div></div></section>
+<section class="past" id="up" hidden><div class="wrap"><h2>Coming up</h2><div id="upl"></div></div></section>
+<section class="past"><div class="wrap"><h2 id="pasth">Past events</h2><div id="pastl"><p class="empty">Loading events…</p></div></div></section>
+<footer class="wrap">Results come from each event's Competition Control system and are published by the event partner.</footer>
+<script>
+{
+const ANN="https://announce.blackmathnerd.app/";
+const $=id=>document.getElementById(id);
+const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt=d=>{if(!d)return"";const p=String(d).split("-").map(Number);if(p.length<3)return d;return new Date(p[0],p[1]-1,p[2]).toLocaleDateString([],{weekday:"short",month:"short",day:"numeric",year:"numeric"})};
+let E=[];
+function row(e){const href=encodeURIComponent(e.slug)+"/";const code=e.code||"";
+return `<div class="ev"><a class="name" href="${href}">${esc(e.title||e.slug)}</a>${code?`<span class="code">${esc(code)}</span>`:"<span></span>"}
+<span class="meta">${esc([e.sub,fmt(e.date),e.status=="final"?"Final results":""].filter(Boolean).join(" · "))}</span>
+<span class="links"><a href="${href}">Matches and scores</a><a href="${href}#rankings">Rankings</a>${e.status=="final"?`<a href="${href}#awards">Awards</a>`:""}<a href="${esc(ANN+encodeURIComponent(code||e.slug))}">Announcer view</a></span></div>`}
+function paint(){const q=$("q").value.trim().toLowerCase();
+const f=E.filter(e=>!q||[e.title,e.sub,e.code,e.slug].some(v=>v&&String(v).toLowerCase().includes(q)));
+const t=new Date();const today=new Date(t.getFullYear(),t.getMonth(),t.getDate()).getTime();
+const day=e=>{const p=String(e.date||"").split("-").map(Number);return p.length==3?new Date(p[0],p[1]-1,p[2]).getTime():NaN};
+const live=f.filter(e=>e.status!="final"&&day(e)<=today&&day(e)>=today-86400000);
+const up=f.filter(e=>e.status!="final"&&day(e)>today).reverse();
+const past=f.filter(e=>!live.includes(e)&&!up.includes(e));
+$("live").hidden=!live.length;$("livel").innerHTML=live.map(row).join("");
+$("up").hidden=!up.length;$("upl").innerHTML=up.map(row).join("");
+$("pasth").textContent=live.length||past.length?"Past events":"Events";
+$("pastl").innerHTML=past.length?past.map(row).join(""):`<p class="empty">${q?"No events match that search.":"No past events yet."}</p>`}
+fetch("events.json",{cache:"no-store"}).then(r=>r.json()).then(list=>{
+E=(list||[]).slice().sort((a,b)=>String(b.date).localeCompare(String(a.date)));paint()
+}).catch(()=>{$("pastl").innerHTML=`<p class="empty">Couldn't load the event list. Reload to try again.</p>`});
+$("q").addEventListener("input",paint);
+}
+</script>
+</body>
+</html>
