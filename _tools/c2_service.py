@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Run the C2 score publisher in the background on macOS, Windows or Linux.
 
-    c2-results setup                 one time per event: paste the event key, pair with C2, check it all lines up
-    c2-results schedule              publish the schedule from C2 (only when you say so; it never auto-updates)
+    c2-results register [name]       one time per C2 computer: approve it on the admin page, then it runs for good,
+                                     publishing whatever event C2 has loaded (starts at login, restarts itself)
+    c2-results setup                 alternative for someone else's computer: one event only, with an event key
+    c2-results schedule              publish the schedule from C2 right now (normally automatic, once)
     c2-results start [port]          start publishing (LAN port 8080 by default)
     c2-results start <site> [port]   legacy git mode for an event folder in this repo
     c2-results stop                  stop it (and don't start again at login)
@@ -19,6 +21,7 @@
   macOS/Linux: _tools/c2-results ...     Windows: _tools\\c2-results ...
   C2 on another port: set C2_URL, e.g. C2_URL=http://localhost:53300
   Match control off for this run: C2_CONTROL=off c2-results start
+  Publish a test event that isn't linked to RECF: C2_EVENT_CODE=TEST-1 c2-results start
 
 While started it restarts itself if it crashes, keeps running after the terminal closes,
 starts again at login, and keeps the computer from idle-sleeping. "stop" undoes all of that.
@@ -103,7 +106,7 @@ def lan_urls(port):
     ips = sorted(i for i in ips if not i.startswith("127."))
     cfg = c2_cloud.load_config()
     if cfg:
-        code = cfg.get("code", "")
+        code = cfg.get("code", "") if cfg.get("key") else "<code>"
         return [f"http://{ip}:{port}/announcer/{code}    http://{ip}:{port}/{code}" for ip in ips] \
             or [f"http://<this computer's IP>:{port}/{code}"]
     return [f"http://{ip}:{port}/announcer.html    http://{ip}:{port}/" for ip in ips] or [f"http://<this computer's IP>:{port}/"]
@@ -111,6 +114,8 @@ def lan_urls(port):
 
 def publisher_args(site, port, c2):
     args = [str(PUBLISHER), *(["--site", site] if site else []), "--serve", str(port), "--c2", c2, "--log", str(LOG)]
+    if os.environ.get("C2_EVENT_CODE"):
+        args += ["--event-code", os.environ["C2_EVENT_CODE"]]
     if os.environ.get("C2_CONTROL", "").lower() in ("off", "0", "no"):
         args.append("--no-control")
     return args
@@ -248,7 +253,7 @@ def cmd_start(site=None, port=None):
             die("git isn't on PATH. Install Git first, or use cloud publishing (c2-results setup).")
     if not str(port).isdigit():
         die("port must be a number")
-    if not TOKEN.exists() or not TOKEN.read_text(encoding="utf-8").strip():
+    if not (cfg and cfg.get("device")) and (not TOKEN.exists() or not TOKEN.read_text(encoding="utf-8").strip()):
         print("Not paired with C2 yet (one time only).")
         if not DRY:
             pair(c2)
@@ -263,7 +268,11 @@ def cmd_start(site=None, port=None):
         print("It didn't stay running. Last log lines:", file=sys.stderr)
         sys.stderr.writelines(tail(20))
         sys.exit(1)
-    if cfg:
+    if cfg and cfg.get("device"):
+        print("Publisher running in the background. It publishes whatever event C2 has loaded.")
+        print("  Public:  https://results.blackmathnerd.app/   (each event at /<event code>)")
+        print(f"  Admin:   {cfg.get('api', c2_cloud.DEFAULT_API).rstrip('/')}/admin")
+    elif cfg:
         print(f"Publisher running in the background for {cfg.get('code')}.")
         print(f"  Public:  https://results.blackmathnerd.app/{cfg.get('code')}   "
               f"https://announcer.blackmathnerd.app/{cfg.get('code')}")
@@ -274,7 +283,8 @@ def cmd_start(site=None, port=None):
     for u in lan_urls(port):
         print("    " + u)
     print(f"  Log:     {LOG}")
-    print("  Stop after the event:  c2-results stop")
+    print("  Leave it running between events; it follows whatever C2 loads." if cfg and cfg.get("device")
+          else "  Stop after the event:  c2-results stop")
     if OS == "linux" and not DRY:
         r = run(["loginctl", "show-user", os.environ.get("USER", ""), "--property=Linger"])
         if "Linger=yes" not in (r.stdout or ""):
@@ -300,7 +310,8 @@ def cmd_status():
         except ValueError:
             pass
     if running():
-        what = st.get("site") or (c2_cloud.load_config() or {}).get("code", "?")
+        cfg = c2_cloud.load_config() or {}
+        what = st.get("site") or cfg.get("code") or ("whatever event C2 has loaded" if cfg.get("device") else "?")
         print(f"Running: publishing '{what}' from {st.get('c2', '?')}. Venue network addresses:")
         for u in lan_urls(st.get("port", 8080)):
             print("    " + u)
@@ -375,6 +386,24 @@ def cmd_setup(*rest):
     print("  c2-results start        on event day (keeps running in the background)")
 
 
+def cmd_register(*rest):
+    """Set and forget: register this computer once; it then publishes every event C2 loads."""
+    import urllib.error
+    api = os.environ.get("C2_API", c2_cloud.DEFAULT_API)
+    name = " ".join(rest).strip() or socket.gethostname().split(".")[0] or "C2 computer"
+    try:
+        ok = c2_cloud.register(api, name)
+    except c2_cloud.CloudError as e:
+        die(f"the results site refused: {e}")
+    except (urllib.error.URLError, OSError) as e:
+        die(f"can't reach {api} ({getattr(e, 'reason', e)}). Registering needs the internet once.")
+    if not ok:
+        sys.exit(1)
+    print("Starting it in the background. When C2 is running it asks to be approved in C2 > Devices "
+          "(once per event database), then publishes on its own.")
+    cmd_start()
+
+
 def cmd_schedule():
     c2 = os.environ.get("C2_URL", "http://localhost:53243")
     r = subprocess.run([sys.executable, str(PUBLISHER), "--c2", c2, "--export-schedule"])
@@ -417,7 +446,7 @@ def main():
     args = sys.argv[1:]
     cmds = {"start": cmd_start, "stop": cmd_stop, "status": cmd_status, "logs": cmd_logs, "pair": cmd_pair,
             "final": cmd_final, "pair-control": cmd_pair_control, "set-pin": cmd_set_pin,
-            "setup": cmd_setup, "schedule": cmd_schedule, "admin": cmd_admin}
+            "setup": cmd_setup, "schedule": cmd_schedule, "admin": cmd_admin, "register": cmd_register}
     if not args or args[0] not in cmds:
         print(__doc__.strip())
         sys.exit(1)
@@ -425,8 +454,8 @@ def main():
         cmd_start(*args[1:3])
     elif args[0] == "final":
         cmd_final(*args[1:2])
-    elif args[0] == "admin":
-        cmd_admin(*args[1:])
+    elif args[0] in ("admin", "register"):
+        cmds[args[0]](*args[1:])
     else:
         cmds[args[0]]()
 

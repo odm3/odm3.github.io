@@ -137,6 +137,10 @@ class C2:
             raise
 
     def pair(self):
+        while not self._pair_once():
+            log("C2 approval code expired before anyone approved it. Here's a new one.")
+
+    def _pair_once(self):
         start = self.req("POST", "/api/auth/device/start", {
             "humanName": self.name,
             "deviceId": str(uuid.uuid4()),
@@ -157,7 +161,7 @@ class C2:
                          {"requestId": rid, "includeToken": True}, auth=False) or {}
             status = p.get("status")
             if status == "Expired":
-                raise SystemExit("Device code expired. Run the script again.")
+                return False
             if status == "Authorized":
                 tok = find_token(p)
                 if not tok:
@@ -169,7 +173,7 @@ class C2:
                 except OSError:
                     pass
                 log(f"Approved. Token saved to {self.token_file}")
-                return
+                return True
 
 
 def find_token(obj):
@@ -301,6 +305,10 @@ window.R1R.load=function(cb){fetch("data.json?t="+Date.now(),{cache:"no-store"})
 '''
 
 
+class NoSchedule(Exception):
+    pass
+
+
 def schedule_from_c2(c2, title=None, sub=None):
     """The frozen schedule: practice + qualification matches with times, fields and teams."""
     ev = c2.get("/api/event") or {}
@@ -323,7 +331,7 @@ def schedule_from_c2(c2, title=None, sub=None):
         name = str(m["name"]).replace(",", " ").replace("|", " ")
         rows.append(",".join([name, hhmm, str(fidx[m["fieldId"]]), *red, *blue]))
     if not rows:
-        raise SystemExit("C2 returned no alliance matches with a schedule. Generate the schedule in C2 first.")
+        raise NoSchedule("C2 has no alliance matches with a schedule yet. Generate the schedule in C2 first.")
     first = datetime.fromisoformat(ms[0]["scheduledAt"].replace("Z", "+00:00")).astimezone()
     meta = {"title": title or ev.get("name") or "Event", "sub": sub or "",
             "date": first.strftime("%A, %b ") + str(first.day), "sku": ev.get("eventManagementSystemEventSku", ""),
@@ -341,12 +349,8 @@ def export_schedule(c2, site, title=None, sub=None):
     note = f"{n} matches on {nf} fields" + (f"; skipped {', '.join(skipped)}" if skipped else "")
     cloud = CLOUD["c"]
     if cloud:
-        from c2_cloud import CloudError
-        try:
-            cloud.put("schedule", sched)
-        except CloudError as e:
-            raise SystemExit(f"The results API refused the schedule: {e}")
-        cloud.save_local("schedule.json", sched)
+        cloud.save_local("schedule.json", sched)  # the venue-network pages use it even before it's uploaded
+        cloud.put("schedule", sched)
         log(f"Schedule published for {cloud.code}: {note}.")
         log(f"  https://results.blackmathnerd.app/{cloud.code}   https://announcer.blackmathnerd.app/{cloud.code}")
         return
@@ -461,7 +465,7 @@ def publish_cloud(payload, dry, reopen=False):
     try:
         cloud.put("data", doc, "?reopen=1" if reopen else "")
     except CloudError as e:
-        if e.status in (401, 409):
+        if e.status in (401, 403, 409):
             raise
         log(f"Upload refused ({e}). Will retry next check.")
         return True
@@ -498,11 +502,15 @@ def live_loop(c2, site, every):
     countdown changes, and at least once a minute as a heartbeat."""
     cloud = CLOUD["c"]
     name = "fields.json" if cloud else "live.json"
-    out, tmp = site / name, site / f".{name}.tmp"
     warned = False
     sent = {"sig": None, "at": 0.0, "warned": False, "next": 0.0}
     while True:
         try:
+            if cloud and not (EVENT_WARN["ok"] and cloud.code):
+                time.sleep(every)
+                continue
+            d = cloud.dir if cloud else site
+            out, tmp = d / name, d / f".{name}.tmp"
             rows = []
             for f in LIVE_REF["fields"]:
                 st = c2.get(f"/api/fields/{f['id']}/timer") or {}
@@ -587,11 +595,11 @@ def serve(site, port, control=None):
             if path == "/events/index.json":
                 meta = {"code": cloud.code, "slug": cloud.code, "source": "cloud", "status": "live"}
                 try:
-                    ev = json.loads((site / "schedule.json").read_text(encoding="utf-8")).get("event", {})
+                    ev = json.loads((cloud.dir / "schedule.json").read_text(encoding="utf-8")).get("event", {})
                     meta.update(title=ev.get("title"), sub=ev.get("sub"), date=ev.get("iso") or "")
                 except (OSError, ValueError):
                     pass
-                body = json.dumps([meta]).encode()
+                body = json.dumps([meta] if cloud.code else []).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
@@ -600,7 +608,7 @@ def serve(site, port, control=None):
             pre = f"/events/{cloud.code}/"
             if path.startswith(pre):
                 f = FILES.get(path[len(pre):])
-                return self.send_file(site / f, "application/json") if f else self.send_error(404)
+                return self.send_file(cloud.dir / f, "application/json") if f else self.send_error(404)
             if path.startswith("/events/"):
                 return self.send_error(404)
             if path == "/announcer" or path.startswith("/announcer/"):
@@ -646,10 +654,10 @@ def serve(site, port, control=None):
     except OSError:
         pass
     ips.discard("127.0.0.1")
-    log(f"Serving {cloud.code if cloud else site.name} on the local network (no internet needed):")
+    log("Serving the event pages on the local network (no internet needed):")
     for ip in sorted(ips) or ["<this computer's IP>"]:
         if cloud:
-            print(f"    http://{ip}:{port}/announcer/{cloud.code}   http://{ip}:{port}/{cloud.code}", flush=True)
+            print(f"    http://{ip}:{port}/   (lists the event; add /announcer/<code> for the announcer)", flush=True)
         else:
             print(f"    http://{ip}:{port}/announcer.html   http://{ip}:{port}/", flush=True)
     return True
@@ -662,9 +670,9 @@ def main():
     ap.add_argument("--once", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--site", help="git mode: event folder under the repo root (default route1rumble)")
-    ap.add_argument("--git", action="store_true", help="publish by git commit even if a cloud event key is set up")
+    ap.add_argument("--git", action="store_true", help="publish by git commit even if cloud publishing is set up")
     ap.add_argument("--export-schedule", action="store_true",
-                    help="publish the schedule from C2 (cloud: upload it; git: write <site>/schedule.js) and exit")
+                    help="publish the schedule from C2 now (cloud: upload it; git: write <site>/schedule.js) and exit")
     ap.add_argument("--pair-only", action="store_true", help="pair with C2 (if needed) and exit")
     ap.add_argument("--log", help="append output to this file (used by the background service)")
     ap.add_argument("--allow-sleep", action="store_true", help="don't keep the computer awake while publishing")
@@ -680,7 +688,10 @@ def main():
                     help="pair the announcer match-control device (Head Referee role) and exit")
     ap.add_argument("--set-control-pin", action="store_true", help="set the PIN for announcer match control and exit")
     ap.add_argument("--no-control", action="store_true", help="don't offer announcer match control even if set up")
+    ap.add_argument("--event-code", default=os.environ.get("C2_EVENT_CODE", ""),
+                    help="publish under this code when C2's event isn't linked to RECF (test events); env C2_EVENT_CODE")
     a = ap.parse_args()
+    EVENT_OVERRIDE["code"] = a.event_code.strip()
     if a.final:
         a.once = True
         PUBLISH_AWARDS["on"] = True
@@ -701,7 +712,7 @@ def main():
     else:
         SITE = REPO / (a.site or "route1rumble")
         if not (REPO / ".git").exists() and not (a.pair_only or a.pair_control):
-            raise SystemExit(f"No cloud event key set up (run: c2-results setup), and not inside the site repo: {REPO}")
+            raise SystemExit(f"Cloud publishing isn't set up (run: c2-results register), and not inside the site repo: {REPO}")
     c2 = C2(a.c2)
     waited = 0
     while True:
@@ -714,7 +725,7 @@ def main():
             break
         except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
             if waited % 300 == 0:
-                log(f"Can't reach C2 at {a.c2} ({e}). Is it running? Will keep checking every 10s.")
+                log(f"Can't reach C2 at {a.c2} ({getattr(e, 'reason', e)}). Is it running? Will keep checking every 10s.")
             waited += 10
             time.sleep(10)
     if not ok:
@@ -730,58 +741,33 @@ def main():
         if not c2_control.pin_is_set():
             log("Now set a PIN: --set-control-pin (or c2-results set-pin)")
         return
+    if CLOUD["c"]:
+        return run_cloud(c2, CLOUD["c"], a, c2_control)
 
-    cloud = CLOUD["c"]
-    if cloud:
-        if not cloud_ready(c2, cloud, a):
-            return
-        SITE = cloud.dir
-        SITE.mkdir(parents=True, exist_ok=True)
+    # ----- legacy git mode -----
     if a.export_schedule:
-        export_schedule(c2, SITE, a.title, a.sub)
+        try:
+            export_schedule(c2, SITE, a.title, a.sub)
+        except NoSchedule as e:
+            raise SystemExit(str(e))
         return
-    if not cloud and not (SITE / "schedule.js").exists():
+    if not (SITE / "schedule.js").exists():
         raise SystemExit(f"{SITE.name}/schedule.js not found. Run with --export-schedule first.")
-    if not cloud:
-        try:
-            is_final = json.loads((SITE / "data.json").read_text(encoding="utf-8")).get("final")
-        except (OSError, ValueError):
-            is_final = False
-        if is_final and not a.final and not a.reopen:
-            log(f"{SITE.name} results are marked final (awards published). Not publishing, so they aren't overwritten. "
-                "Use --final to republish final results, or --reopen to resume normal publishing.")
-            return
-    if not a.once and not single_instance():
-        log("Another publisher is already running on this computer (a Terminal window or the background "
-            "service). Stop it first: Ctrl-C in its window, or 'c2-results stop'. Exiting.")
-        notify("C2 publisher already running", "A second copy was started and exited. Only one can run at a time.")
+    try:
+        is_final = json.loads((SITE / "data.json").read_text(encoding="utf-8")).get("final")
+    except (OSError, ValueError):
+        is_final = False
+    if is_final and not a.final and not a.reopen:
+        log(f"{SITE.name} results are marked final (awards published). Not publishing, so they aren't overwritten. "
+            "Use --final to republish final results, or --reopen to resume normal publishing.")
         return
-    if not a.once and not a.allow_sleep and keep_awake():
-        log("Keeping this computer awake while publishing.")
-    control = None
-    if a.serve and not a.no_control and c2_control.ready():
-        control = c2_control.Controller(C2(a.c2, c2_control.CONTROL_TOKEN, name="Announcer control",
-                                           role="Head Referee"), log, timer_state)
-        log("Announcer match control is ON (PIN required). Disable with --no-control.")
-    served = bool(a.serve) and serve(SITE, a.serve, control)
-    if not a.once and (served or cloud):
-        try:
-            build(c2)  # prime field and match names for the live thread
-        except Exception:
-            pass
-        import threading
-        threading.Thread(target=live_loop, args=(c2, SITE, a.live_interval), daemon=True).start()
-        log(f"Announcer Follow live: field status checked every {a.live_interval}s"
-            + (" (uploaded when it changes)." if cloud else " on the LAN."))
-    if not a.once:
-        log(f"Watching {a.c2} every {a.interval}s. Ctrl-C to stop.")
+    if not start_background(c2, a, c2_control):
+        return
     seeded = seed_cache()
     PENDING.update(push=True, what="startup sync")  # push anything left unpushed by a previous run
     while True:
         try:
-            if cloud and not same_event(c2, cloud):
-                pass  # logged by same_event; keep checking without publishing
-            elif not (publish_cloud(build(c2, seeded), a.dry_run, a.reopen) if cloud else publish(build(c2, seeded), a.dry_run)):
+            if not publish(build(c2, seeded), a.dry_run):
                 log("No new committed scores.")
         except urllib.error.HTTPError as e:
             if e.code in (401, 403):
@@ -791,16 +777,6 @@ def main():
             log(f"C2 error {e.code} on {e.url}")
         except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
             log(f"Can't reach C2 ({e}). Is it running? Retrying.")
-        except c2_cloud.CloudError as e:
-            if e.status == 409:
-                log(f"{cloud.code}: {e}. Stopping so final results aren't overwritten.")
-                notify("Results are final", f"{cloud.code}: the publisher stopped so final results aren't overwritten.")
-                return
-            if e.status == 401:
-                log(f"The event key was refused ({e}). Ask the site admin for a new key, then run: c2-results setup")
-                notify("Event key refused", "Ask the site admin for a new key, then run: c2-results setup")
-                return
-            log(f"Upload error: {e}")
         if a.once:
             break
         try:
@@ -809,57 +785,214 @@ def main():
             break
 
 
-EVENT_WARN = {"at": 0.0, "ok": True}
-
-
-def same_event(c2, cloud):
-    """Only publish when C2 has the key's event loaded: a laptop reused at the next event can't
-    overwrite the last one's results."""
-    sku = ((c2.get("/api/event") or {}).get("eventManagementSystemEventSku") or "").strip()
-    EVENT_WARN["ok"] = not sku or sku.lower() == cloud.code.lower()
-    if EVENT_WARN["ok"]:
+def start_background(c2, a, c2_control):
+    """Single-instance lock, keep-awake, venue-network server and the field-status thread."""
+    if a.once:
         return True
-    if time.time() - EVENT_WARN["at"] > 600:
-        EVENT_WARN["at"] = time.time()
-        log(f"C2 has event {sku} loaded, but this publisher's key is for {cloud.code}. Not publishing. "
-            f"Run 'c2-results setup' with {sku}'s key, or load {cloud.code} in C2.")
-        notify("Wrong event for this key", f"C2 has {sku}; the key is for {cloud.code}. Not publishing.")
-    return False
+    if not single_instance():
+        log("Another publisher is already running on this computer (a Terminal window or the background "
+            "service). Stop it first: Ctrl-C in its window, or 'c2-results stop'. Exiting.")
+        notify("C2 publisher already running", "A second copy was started and exited. Only one can run at a time.")
+        return False
+    if not a.allow_sleep and keep_awake():
+        log("Keeping this computer awake while publishing.")
+    control = None
+    if a.serve and not a.no_control and c2_control.ready():
+        control = c2_control.Controller(C2(a.c2, c2_control.CONTROL_TOKEN, name="Announcer control",
+                                           role="Head Referee"), log, timer_state)
+        log("Announcer match control is ON (PIN required). Disable with --no-control.")
+    served = bool(a.serve) and serve(SITE, a.serve, control)
+    if served or CLOUD["c"]:
+        try:
+            build(c2)  # prime field and match names for the live thread
+        except Exception:
+            pass
+        import threading
+        threading.Thread(target=live_loop, args=(c2, SITE, a.live_interval), daemon=True).start()
+        log(f"Announcer Follow live: field status checked every {a.live_interval}s"
+            + (" (uploaded when it changes)." if CLOUD["c"] else " on the LAN."))
+    log(f"Watching {a.c2} every {a.interval}s. Ctrl-C to stop.")
+    return True
 
 
-def cloud_ready(c2, cloud, a):
-    """Check the key works and matches C2's event before doing anything."""
+EVENT_WARN = {"at": 0.0, "ok": False}
+EVENT_OVERRIDE = {"code": ""}
+SAID = {}
+
+
+def say_once(key, msg, every=3600, alert=None):
+    """Log a condition once (and again at most every `every` seconds), so a long quiet wait doesn't fill the log."""
+    if time.time() - SAID.get(key, 0) > every:
+        SAID[key] = time.time()
+        log(msg)
+        if alert:
+            notify(alert, msg)
+
+
+def clear_said(*keys):
+    for k in keys:
+        SAID.pop(k, None)
+
+
+def run_cloud(c2, cloud, a, c2_control):
+    """Set and forget: whatever event C2 has loaded gets published. Never exits on its own (unless --once or
+    --export-schedule); every problem is logged once and retried, so the service can run for months."""
+    global SITE
     import c2_cloud
-    waited = 0
+    st = {"seeded": {}, "sched_seen": None}
+    if a.export_schedule or a.once:
+        try:
+            target = cloud_target(c2, cloud)
+        except urllib.error.HTTPError as e:
+            raise SystemExit(f"C2 error {e.code}")
+        if not target:
+            raise SystemExit("Nothing to publish: " + SAID.get("why", "C2's event doesn't match."))
+        switch_event(cloud, target, st)
+        try:
+            if a.export_schedule:
+                export_schedule(c2, SITE, a.title, a.sub)
+            else:
+                cloud_cycle(c2, cloud, a, st, c2_cloud)
+        except NoSchedule as e:
+            raise SystemExit(str(e))
+        except c2_cloud.CloudError as e:
+            raise SystemExit(f"The results API refused it: {e}")
+        except (urllib.error.URLError, OSError) as e:
+            raise SystemExit(f"Can't reach {cloud.api} ({getattr(e, 'reason', e)}). Check the internet connection.")
+        return
+    SITE = c2_cloud.CACHE_ROOT
+    SITE.mkdir(parents=True, exist_ok=True)
+    if not start_background(c2, a, c2_control):
+        return
     while True:
         try:
-            me = cloud.whoami()
-            break
+            target = cloud_target(c2, cloud)
+            if target:
+                if target != cloud.code:
+                    switch_event(cloud, target, st)
+                cloud_cycle(c2, cloud, a, st, c2_cloud)
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403) and "/api/" in (e.url or ""):
+                log("C2 doesn't recognise this computer (new event database, or the device was removed). "
+                    "Approve it in C2 > Devices; publishing resumes on its own.")
+                c2.pair()
+                continue
+            say_once(f"c2err{e.code}", f"C2 error {e.code} on {e.url}; retrying.", 600)
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+            say_once("c2down", f"Can't reach C2 ({getattr(e, 'reason', e)}). Is it running? Retrying.", 600)
         except c2_cloud.CloudError as e:
-            raise SystemExit(f"The results API refused this publisher's event key: {e}. "
-                             "Ask the site admin for a new key, then run: c2-results setup")
-        except (urllib.error.URLError, OSError) as e:
-            if a.export_schedule or a.once:
-                raise SystemExit(f"Can't reach {cloud.api} ({getattr(e, 'reason', e)}). Check the internet connection.")
-            if waited == 0:
-                log(f"Can't reach {cloud.api} yet ({getattr(e, 'reason', e)}). Publishing locally; "
-                    "uploads start when the internet is back.")
-            cloud.dir = c2_cloud.CACHE_ROOT / cloud.code
-            if cloud.code:
-                return True  # code known from setup; run offline
-            waited += 10
-            time.sleep(10)
-    if not same_event(c2, cloud):
-        if a.export_schedule or a.once:
-            raise SystemExit("C2 has a different event loaded than this key's event. Nothing published.")
-    log(f"Publishing {cloud.code} ({me.get('title') or 'untitled'}) to the results cloud.")
-    if me.get("status") == "final" and not a.final and not a.reopen:
-        log(f"{cloud.code} results are final (awards published). Not publishing, so they aren't overwritten. "
-            "Use --final to republish final results, or --reopen to resume normal publishing.")
-        return False
-    if not me.get("schedule") and not a.export_schedule:
-        log("No schedule published yet for this event; the pages say so until you run: c2-results schedule")
-    return True
+            handle_cloud_error(e, cloud)
+        except Exception as e:  # never let one bad cycle stop a set-and-forget service
+            say_once("bug" + type(e).__name__, f"Unexpected error ({type(e).__name__}: {e}); retrying.", 600)
+        try:
+            time.sleep(a.interval)
+        except KeyboardInterrupt:
+            break
+
+
+def cloud_target(c2, cloud):
+    """The event to publish right now, or None (logged once) when there's nothing safe to publish."""
+    sku = ((c2.get("/api/event") or {}).get("eventManagementSystemEventSku") or "").strip() or EVENT_OVERRIDE["code"]
+    if cloud.kind == "event":
+        if sku and sku.lower() != cloud.fixed.lower():
+            EVENT_WARN["ok"] = False
+            SAID["why"] = f"C2 has {sku} loaded but this computer's key is for {cloud.fixed}"
+            say_once("wrongevent", SAID["why"] + ". Not publishing.", 600, "Wrong event for this key")
+            return None
+        EVENT_WARN["ok"] = True
+        return cloud.fixed
+    if not sku:
+        EVENT_WARN["ok"] = False
+        SAID["why"] = "C2's event has no RECF event code (a test or unlinked event)"
+        say_once("nosku", SAID["why"] + ", so it isn't published. To publish it anyway, start with "
+                          "C2_EVENT_CODE=<code> (e.g. TEST-1).", 3600)
+        return None
+    clear_said("nosku")
+    EVENT_WARN["ok"] = True
+    return sku
+
+
+def switch_event(cloud, code, st):
+    global SITE
+    cloud.set_event(code)
+    SITE = cloud.dir
+    SITE.mkdir(parents=True, exist_ok=True)
+    score_cache.clear()
+    st["seeded"] = seed_cache()
+    st["sched_seen"] = None
+    PENDING.update(push=True, what="startup sync")
+    PENDING.pop("offline", None)
+    clear_said("final", "schedwait", "scheddiff")
+    log(f"Publishing {code}.")
+    log(f"  https://results.blackmathnerd.app/{code}   https://announcer.blackmathnerd.app/{code}")
+
+
+def cloud_cycle(c2, cloud, a, st, c2_cloud):
+    status = None
+    try:
+        status = cloud.status()
+    except (urllib.error.URLError, OSError):
+        pass  # offline: still refresh the venue-network copy; uploads retry next time
+    auto_schedule(c2, cloud, status, st, c2_cloud)
+    final_req = a.final or bool(status and status.get("publishFinal"))
+    if status and status.get("status") == "final" and not final_req and not a.reopen:
+        say_once("final", f"{cloud.code} results are final (awards published); not overwriting them. "
+                          "Reopen it on the admin page to publish live results again.", 3600)
+        return
+    clear_said("final")
+    PUBLISH_AWARDS["on"] = final_req
+    if final_req and not a.final:
+        log(f"Admin asked for awards: publishing final results for {cloud.code}.")
+    if not publish_cloud(build(c2, st["seeded"]), a.dry_run, a.reopen) and not a.once:
+        log("No new committed scores.")
+
+
+def auto_schedule(c2, cloud, status, st, c2_cloud):
+    """Publish the schedule once, automatically, when C2 has a qualification schedule that held still for one
+    check (so a schedule half-way through being generated isn't frozen). Afterwards it only changes when the
+    admin asks (Republish schedule)."""
+    published = bool(status and status.get("schedule"))
+    local = cloud.dir / "schedule.json"
+    want = (status is not None and (not published or status.get("republish"))) or (status is None and not local.exists())
+    try:
+        sched, _, _ = schedule_from_c2(c2)
+    except NoSchedule:
+        say_once("schedwait", f"Waiting for the schedule to be generated in C2 for {cloud.code}.", 3600)
+        return
+    sig = sched["raw"] + json.dumps(sched["fields"])
+    if not want:
+        try:
+            cur = json.loads(local.read_text(encoding="utf-8"))
+            if published and cur.get("raw") + json.dumps(cur.get("fields")) != sig:
+                say_once("scheddiff", "C2's schedule has changed since it was published. The public schedule stays "
+                                      "as it is; tap Republish schedule on the admin page to update it.", 6 * 3600)
+        except (OSError, ValueError, TypeError):
+            pass
+        return
+    if not any(r.split(",", 1)[0].startswith("Q") for r in sched["raw"].split("|")):
+        say_once("schedwait", "C2 has practice matches but no qualification schedule yet; waiting for it.", 3600)
+        return
+    if st["sched_seen"] != sig:
+        st["sched_seen"] = sig  # publish on the next check if it hasn't changed by then
+        return
+    try:
+        export_schedule(c2, cloud.dir)
+        clear_said("schedwait", "scheddiff")
+    except (urllib.error.URLError, OSError):
+        say_once("schedoffline", "Schedule saved for the venue network; it uploads when the internet is back.", 600)
+
+
+def handle_cloud_error(e, cloud):
+    if e.status == 403 and "waiting for approval" in str(e):
+        say_once("pending", "This computer is waiting for approval on the admin page "
+                            "(api.blackmathnerd.app/admin).", 3600)
+    elif e.status == 401:
+        say_once("revoked", f"The results site doesn't accept this computer ({e}). Register it again: "
+                            "c2-results register. Venue-network pages keep working.", 3600, "Results publishing stopped")
+    elif e.status == 409:
+        say_once("final", f"{cloud.code}: {e}", 3600)
+    else:
+        say_once(f"api{e.status}", f"Results site error: {e}. Retrying.", 600)
 
 
 if __name__ == "__main__":

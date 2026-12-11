@@ -1,3 +1,5 @@
+import { ADMIN_HTML } from "./admin.js";
+
 // dmvrise-api: ingest Worker for RECF event results.
 //
 // Venue publishers PUT sanitized event data here with a per-event key. The Worker validates it and
@@ -81,6 +83,77 @@ async function eventFromKey(request, env) {
   const rec = await obj.json();
   if (rec.revoked) throw new HttpError(401, "This event key was revoked.");
   return rec;
+}
+
+// A publisher authenticates as either a registered machine (dvk_..., publishes whatever event its C2 has
+// loaded) or with a per-event key (evk_..., that one event only).
+async function principal(request, env) {
+  const tok = bearer(request);
+  if (tok.startsWith("dvk_")) {
+    const h = await sha256(tok);
+    const rec = await getJson(env, `devices/${h}.json`);
+    if (!rec) {
+      const pend = await getJson(env, `devices/pending/${h}.json`);
+      throw new HttpError(pend ? 403 : 401, pend ? "This machine is waiting for approval." : "Unknown machine.");
+    }
+    if (rec.revoked) throw new HttpError(401, "This machine was removed. Register it again to publish.");
+    return { ...rec, kind: "device", hash: h };
+  }
+  return { ...(await eventFromKey(request, env)), kind: "event" };
+}
+
+function mayPublish(rec, code) {
+  if (!CODE_RE.test(code)) throw new HttpError(400, "Bad event code.");
+  if (rec.kind === "event" && rec.code !== code) throw new HttpError(403, `This key is for event ${rec.code}, not ${code}.`);
+}
+
+async function touchDevice(env, rec, code) {
+  if (rec.kind !== "device") return;
+  const stale = Date.now() - Date.parse(rec.lastSeen || 0) > 5 * 60 * 1000;
+  if (stale || rec.lastEvent !== code) {
+    const { kind, hash, ...keep } = rec;
+    await put(env, `devices/${hash}.json`, { ...keep, lastSeen: new Date().toISOString(), lastEvent: code }, "no-store");
+  }
+}
+
+const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const PENDING_TTL = 60 * 60 * 1000;
+
+function randomHex(n) {
+  const raw = new Uint8Array(n);
+  crypto.getRandomValues(raw);
+  return [...raw].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+function pairingCode() {
+  const raw = new Uint8Array(6);
+  crypto.getRandomValues(raw);
+  const c = [...raw].map((x) => CODE_ALPHABET[x % CODE_ALPHABET.length]).join("");
+  return c.slice(0, 3) + "-" + c.slice(3);
+}
+
+async function listJson(env, prefix) {
+  const out = [];
+  let cursor;
+  do {
+    const page = await env.DATA.list({ prefix, cursor });
+    for (const o of page.objects || []) out.push({ key: o.key, ...(await getJson(env, o.key)) });
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  return out;
+}
+
+async function pendingDevices(env) {
+  const now = Date.now(), live = [];
+  for (const p of await listJson(env, "devices/pending/")) {
+    if (now - Date.parse(p.created) > PENDING_TTL) await env.DATA.delete(p.key);
+    else live.push(p);
+  }
+  return live;
+}
+
+async function devices(env) {
+  return (await listJson(env, "devices/")).filter((d) => !d.key.startsWith("devices/pending/"));
 }
 
 async function readBody(request, limit) {
@@ -216,9 +289,64 @@ async function route(request, env) {
   const parts = url.pathname.replace(/\/+$/, "").split("/").filter(Boolean);
   const m = request.method;
 
+  if (m === "GET" && parts.length === 1 && parts[0] === "admin") {
+    return new Response(ADMIN_HTML, { headers: {
+      "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Frame-Options": "DENY",
+      "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'",
+      "Referrer-Policy": "no-referrer",
+    } });
+  }
   if (parts[0] !== "v1") throw new HttpError(404, "Not found.");
 
   if (m === "GET" && parts[1] === "health") return json({ ok: true });
+
+  // A machine asks to be registered: it gets a token now that only works once an admin approves its code.
+  if (m === "POST" && parts[1] === "devices" && parts[2] === "start") {
+    const b = await readBody(request, 1024);
+    const pend = await pendingDevices(env);
+    if (pend.length >= 20) throw new HttpError(429, "Too many machines waiting for approval. Try again later.");
+    const token = "dvk_" + randomHex(32), code = pairingCode();
+    await put(env, `devices/pending/${await sha256(token)}.json`,
+      { code, name: str(b.name, 60) || "C2 machine", created: new Date().toISOString() }, "no-store");
+    return json({ token, code, expiresInSeconds: PENDING_TTL / 1000 }, 201);
+  }
+
+  // Admin: machines
+  if (parts[1] === "admin" && parts[2] === "overview" && m === "GET") {
+    requireAdmin(request, env);
+    const events = (await getJson(env, "events/index.json")) || [];
+    for (const e of events.slice(0, 30)) {
+      if (e.status === "live") {
+        const f = await getJson(env, `events/${e.code}/live/fields.json`);
+        e.heartbeat = f ? f.updated : null;
+      }
+    }
+    const devs = (await devices(env)).map(({ key, ...d }) => d);
+    const pend = (await pendingDevices(env)).map(({ key, code, name, created }) => ({ code, name, created }));
+    return json({ events, devices: devs, pending: pend });
+  }
+  if (parts[1] === "admin" && parts[2] === "devices") {
+    requireAdmin(request, env);
+    if (m === "POST" && parts[3] === "approve") {
+      const b = await readBody(request, 1024);
+      const want = String(b.code || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+      const p = (await pendingDevices(env)).find((x) => x.code.replace("-", "") === want);
+      if (!p) throw new HttpError(404, "No machine is waiting with that code (codes expire after an hour).");
+      const hash = p.key.slice("devices/pending/".length, -".json".length);
+      const rec = { id: hash.slice(0, 10), name: str(b.name, 60) || p.name, approvedAt: new Date().toISOString(), revoked: false };
+      await put(env, `devices/${hash}.json`, rec, "no-store");
+      await env.DATA.delete(p.key);
+      return json(rec);
+    }
+    if (m === "POST" && parts.length === 5 && parts[4] === "revoke") {
+      const d = (await devices(env)).find((x) => x.id === parts[3]);
+      if (!d) throw new HttpError(404, "No such machine.");
+      const { key, ...rec } = d;
+      await put(env, key, { ...rec, revoked: true, revokedAt: new Date().toISOString() }, "no-store");
+      return json({ ok: true });
+    }
+    throw new HttpError(404, "Not found.");
+  }
 
   // Admin: register an event and issue its key
   if (parts[1] === "admin" && parts[2] === "events") {
@@ -251,6 +379,15 @@ async function route(request, env) {
       await put(env, k, { ...rec, revoked: true, revokedAt: new Date().toISOString() }, "no-store");
       return json({ ok: true });
     }
+    if (m === "POST" && parts.length === 5 && parts[4] === "flags") {
+      // Requests the venue publisher picks up on its next check: republish the schedule, publish awards.
+      if (!(await getJson(env, `events/${parts[3]}/meta.json`))) throw new HttpError(404, "No such event.");
+      const b = await readBody(request, 1024);
+      const patch = {};
+      if (typeof b.republish === "boolean") patch.republish = b.republish;
+      if (typeof b.publishFinal === "boolean") patch.publishFinal = b.publishFinal;
+      return json(await updateMeta(env, parts[3], patch));
+    }
     if (m === "POST" && parts.length === 5 && parts[4] === "status") {
       const b = await readBody(request, 1024);
       if (!["live", "final", "hidden"].includes(b.status)) throw new HttpError(400, "status must be live, final or hidden.");
@@ -261,27 +398,50 @@ async function route(request, env) {
 
   // Publisher: who am I?
   if (m === "GET" && parts[1] === "whoami") {
-    const rec = await eventFromKey(request, env);
+    let rec;
+    try {
+      rec = await principal(request, env);
+    } catch (e) {
+      if (e instanceof HttpError && e.status === 403) return json({ kind: "device", pending: true });
+      throw e;
+    }
+    if (rec.kind === "device") return json({ kind: "device", id: rec.id, name: rec.name });
     const meta = (await getJson(env, `events/${rec.code}/meta.json`)) || {};
     const sched = await env.DATA.get(`events/${rec.code}/schedule.json`);
-    return json({ code: rec.code, title: meta.title || "", status: meta.status || "live", schedule: !!sched });
+    return json({ kind: "event", code: rec.code, title: meta.title || "", status: meta.status || "live", schedule: !!sched });
+  }
+
+  // Publisher: what does the site have for this event, and has the admin asked for anything?
+  if (m === "GET" && parts[1] === "events" && parts.length === 4 && parts[3] === "status") {
+    const code = parts[2];
+    const rec = await principal(request, env);
+    mayPublish(rec, code);
+    const meta = await getJson(env, `events/${code}/meta.json`);
+    const sched = await env.DATA.get(`events/${code}/schedule.json`);
+    return json({
+      code, known: !!meta, title: (meta && meta.title) || "", status: (meta && meta.status) || "new",
+      schedule: !!sched, republish: !!(meta && meta.republish), publishFinal: !!(meta && meta.publishFinal),
+    });
   }
 
   // Publisher uploads
   if (parts[1] === "events" && parts.length === 4 && m === "PUT") {
     const code = parts[2];
-    const rec = await eventFromKey(request, env);
-    if (rec.code !== code) throw new HttpError(403, `This key is for event ${rec.code}, not ${code}.`);
+    const rec = await principal(request, env);
+    mayPublish(rec, code);
+    await touchDevice(env, rec, code);
+    const by = rec.kind === "device" ? rec.name : undefined;
     const kind = parts[3];
     if (kind === "schedule") {
       const s = cleanSchedule(await readBody(request, LIMITS.schedule), code);
       await put(env, `events/${code}/schedule.json`, s, CACHE.schedule);
-      await updateMeta(env, code, { title: s.event.title, sub: s.event.sub, date: s.event.iso || undefined, c2id: s.event.c2id || undefined, fields: s.fields.length });
+      await updateMeta(env, code, { title: s.event.title, sub: s.event.sub, date: s.event.iso || undefined, c2id: s.event.c2id || undefined, fields: s.fields.length, republish: false, publisher: by });
       return json({ ok: true, matches: s.raw.split("|").length });
     }
     if (kind === "data") {
       const d = cleanData(await readBody(request, LIMITS.data));
-      const meta = (await getJson(env, `events/${code}/meta.json`)) || {};
+      let meta = await getJson(env, `events/${code}/meta.json`);
+      if (!meta) meta = await updateMeta(env, code, { publisher: by }); // a registered machine's first upload lists the event
       if (meta.status === "final" && !d.final) {
         // Final results (with awards) are never overwritten by a publisher that's still running in live mode.
         if (url.searchParams.get("reopen") !== "1") {
@@ -295,8 +455,8 @@ async function route(request, env) {
         await put(env, `events/${code}/live/data.json`, d, CACHE.data);
         const ts = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "");
         await put(env, `events/${code}/history/${ts}.json`, d, CACHE.history);
-        if (d.final) await updateMeta(env, code, { status: "final" });
       }
+      if (d.final && (meta.status !== "final" || meta.publishFinal)) await updateMeta(env, code, { status: "final", publishFinal: false });
       return json({ ok: true, changed: !same });
     }
     if (kind === "fields") {

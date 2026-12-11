@@ -171,3 +171,77 @@ test("final results can't be overwritten by a live publisher unless reopened", a
   assert.equal(e.DATA.read("events/ACH20269967/live/data.json").final, undefined);
   assert.equal(e.DATA.read("events/index.json")[0].status, "live");
 });
+
+async function registerMachine(e, name = "Oscar MacBook") {
+  const s = await call(e, "POST", "/v1/devices/start", { body: { name } });
+  assert.equal(s.status, 201);
+  assert.match(s.body.token, /^dvk_[0-9a-f]{64}$/);
+  assert.match(s.body.code, /^[A-Z2-9]{3}-[A-Z2-9]{3}$/);
+  return s.body;
+}
+
+test("a machine can't publish until approved, then publishes any event", async () => {
+  const e = env();
+  const { token, code } = await registerMachine(e);
+  assert.deepEqual((await call(e, "GET", "/v1/whoami", { token })).body, { kind: "device", pending: true });
+  assert.equal((await call(e, "PUT", "/v1/events/ACH1/data", { token, body: DATA })).status, 403);
+  const ov = await call(e, "GET", "/v1/admin/overview", { token: ADMIN });
+  assert.equal(ov.body.pending[0].code, code);
+  assert.ok(!JSON.stringify(ov.body).includes(token));
+  assert.equal((await call(e, "POST", "/v1/admin/devices/approve", { token: ADMIN, body: { code: code.toLowerCase().replace("-", "") } })).status, 200);
+  assert.equal((await call(e, "GET", "/v1/whoami", { token })).body.name, "Oscar MacBook");
+  const st = await call(e, "GET", "/v1/events/ACH20270001/status", { token });
+  assert.equal(st.body.status, "new");
+  assert.equal(st.body.schedule, false);
+  assert.equal((await call(e, "PUT", "/v1/events/ACH20270001/data", { token, body: DATA })).status, 200);
+  assert.equal((await call(e, "PUT", "/v1/events/ACH20270002/schedule", { token, body: SCHEDULE })).status, 200);
+  const idx = e.DATA.read("events/index.json").map((x) => x.code).sort();
+  assert.deepEqual(idx, ["ACH20270001", "ACH20270002"]);
+  assert.equal(e.DATA.read("events/ACH20270002/meta.json").publisher, "Oscar MacBook");
+  const dev = (await call(e, "GET", "/v1/admin/overview", { token: ADMIN })).body.devices[0];
+  assert.equal(dev.lastEvent, "ACH20270002");
+  assert.equal((await call(e, "PUT", "/v1/events/bad code/data", { token, body: DATA })).status, 400);
+});
+
+test("wrong approval codes and revoked machines are refused", async () => {
+  const e = env();
+  const { token, code } = await registerMachine(e);
+  assert.equal((await call(e, "POST", "/v1/admin/devices/approve", { token: ADMIN, body: { code: "ZZZ-ZZZ" } })).status, 404);
+  assert.equal((await call(e, "POST", "/v1/admin/devices/approve", { body: { code } })).status, 401);
+  const rec = (await call(e, "POST", "/v1/admin/devices/approve", { token: ADMIN, body: { code } })).body;
+  assert.equal((await call(e, "POST", "/v1/admin/devices/approve", { token: ADMIN, body: { code } })).status, 404);
+  assert.equal((await call(e, "POST", `/v1/admin/devices/${rec.id}/revoke`, { token: ADMIN })).status, 200);
+  assert.equal((await call(e, "PUT", "/v1/events/ACH1/data", { token, body: DATA })).status, 401);
+  assert.equal((await call(e, "GET", "/v1/whoami", { token: "dvk_" + "0".repeat(64) })).status, 401);
+});
+
+test("admin flags reach the publisher and clear when acted on", async () => {
+  const e = env();
+  const { token, code } = await registerMachine(e);
+  await call(e, "POST", "/v1/admin/devices/approve", { token: ADMIN, body: { code } });
+  await call(e, "PUT", "/v1/events/ACH9/schedule", { token, body: SCHEDULE });
+  await call(e, "PUT", "/v1/events/ACH9/data", { token, body: DATA });
+  await call(e, "POST", "/v1/admin/events/ACH9/flags", { token: ADMIN, body: { republish: true, publishFinal: true } });
+  let st = (await call(e, "GET", "/v1/events/ACH9/status", { token })).body;
+  assert.equal(st.republish, true);
+  assert.equal(st.publishFinal, true);
+  await call(e, "PUT", "/v1/events/ACH9/schedule", { token, body: SCHEDULE });
+  await call(e, "PUT", "/v1/events/ACH9/data", { token, body: { ...DATA, final: true } });
+  st = (await call(e, "GET", "/v1/events/ACH9/status", { token })).body;
+  assert.deepEqual([st.republish, st.publishFinal, st.status], [false, false, "final"]);
+  assert.equal((await call(e, "POST", "/v1/admin/events/NOPE/flags", { token: ADMIN, body: { republish: true } })).status, 404);
+});
+
+test("event keys still can't read another event's status", async () => {
+  const e = env();
+  const key = await newEvent(e, "ACH1");
+  assert.equal((await call(e, "GET", "/v1/events/ACH2/status", { token: key })).status, 403);
+  assert.equal((await call(e, "GET", "/v1/events/ACH1/status", { token: key })).body.known, true);
+});
+
+test("the admin page is served with a strict policy", async () => {
+  const res = await worker.fetch(new Request("https://api.example/admin"), env());
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("Content-Security-Policy"), /default-src 'none'/);
+  assert.match(await res.text(), /Results admin/);
+});

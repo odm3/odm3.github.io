@@ -20,5 +20,6 @@ export class FakeR2 {
     }
     return { objects, delimitedPrefixes: [...prefixes], truncated: false };
   }
+  async delete(key) { this.objects.delete(key); }
   read(key) { const o = this.objects.get(key); return o ? JSON.parse(o.body) : undefined; }
 }

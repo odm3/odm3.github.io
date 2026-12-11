@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Cloud sink for the C2 publisher: uploads to the dmvrise-api Worker, which stores in R2.
 
-No git and no repo access needed at the venue: one event key per event, saved by "c2-results setup".
-
-    ~/.c2_publish.json   {"api": "https://api.blackmathnerd.app", "key": "evk_...", "code": "ACH..."}  (chmod 600)
+Two ways a computer is allowed to publish (saved in ~/.c2_publish.json, chmod 600):
+  registered machine  {"api": ..., "device": "dvk_...", "name": ...}   "c2-results register", approved once on
+                      the admin page; publishes whatever event C2 has loaded, every event, set and forget
+  event key           {"api": ..., "key": "evk_...", "code": "ACH..."}  "c2-results setup"; that one event only
     ~/.c2_publish/<code>/  local copy of what was uploaded (schedule.json, data.json, fields.json);
                            the venue-network server reads it, and restarts reuse it
 
@@ -37,7 +38,7 @@ class CloudError(Exception):
 def load_config():
     try:
         cfg = json.loads(CONFIG.read_text(encoding="utf-8"))
-        return cfg if cfg.get("key") else None
+        return cfg if (cfg.get("key") or cfg.get("device")) else None
     except (OSError, ValueError):
         return None
 
@@ -76,15 +77,21 @@ class Cloud:
 
     def __init__(self, cfg):
         self.api = cfg.get("api") or DEFAULT_API
-        self.key = cfg["key"]
-        self.code = cfg.get("code") or ""
-        self.dir = CACHE_ROOT / (self.code or "unknown")
+        self.kind = "device" if cfg.get("device") else "event"
+        self.key = cfg.get("device") or cfg["key"]
+        self.fixed = cfg.get("code") or ""  # event-key mode: the only event this computer may publish
+        self.code = ""
+        self.dir = CACHE_ROOT / "unknown"
+
+    def set_event(self, code):
+        self.code = code
+        self.dir = CACHE_ROOT / code
 
     def whoami(self):
-        me = call(self.api, "GET", "/v1/whoami", self.key)
-        self.code = me["code"]
-        self.dir = CACHE_ROOT / self.code
-        return me
+        return call(self.api, "GET", "/v1/whoami", self.key)
+
+    def status(self):
+        return call(self.api, "GET", f"/v1/events/{self.code}/status", self.key)
 
     def put(self, kind, obj, query=""):
         return call(self.api, "PUT", f"/v1/events/{self.code}/{kind}{query}", self.key, obj)
@@ -94,6 +101,38 @@ class Cloud:
         tmp = self.dir / f".{name}.tmp"
         tmp.write_text(json.dumps(obj, separators=(",", ":")), encoding="utf-8")
         os.replace(tmp, self.dir / name)
+
+
+def register(api, name):
+    """Ask to register this computer; prints a code to approve on the admin page and waits for it."""
+    import time
+    old = load_config()
+    if old and old.get("device"):
+        try:
+            me = call(old.get("api") or api, "GET", "/v1/whoami", old["device"])
+            if not me.get("pending"):
+                print(f"This computer is already registered as '{me.get('name')}'.")
+                return True
+        except CloudError:
+            pass
+    res = call(api, "POST", "/v1/devices/start", None, {"name": name})
+    save_config({"api": api, "device": res["token"], "name": name})
+    print("\n" + "=" * 56)
+    print(f"  Approve this computer on the admin page:   {res['code']}")
+    print(f"  {api.rstrip('/')}/admin")
+    print("=" * 56 + "\n", flush=True)
+    deadline = time.time() + res.get("expiresInSeconds", 3600)
+    while time.time() < deadline:
+        time.sleep(5)
+        try:
+            me = call(api, "GET", "/v1/whoami", res["token"])
+        except (urllib.error.URLError, OSError):
+            continue
+        if not me.get("pending"):
+            print(f"Approved as '{me.get('name')}'. This computer now publishes whatever event C2 has loaded.")
+            return True
+    print("The code expired before it was approved. Run it again.")
+    return False
 
 
 def admin_token():
