@@ -367,7 +367,7 @@ dependencies = [
 
 [[package]]
 name = "c2pub-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "reqwest 0.12.28",
@@ -1004,7 +1004,7 @@ dependencies = [
 
 [[package]]
 name = "event-results-publisher"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "c2pub-core",
  "serde",

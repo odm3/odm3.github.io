@@ -40,6 +40,7 @@ pub struct Config {
 
 #[derive(Serialize, Clone, Default)]
 pub struct Status {
+    pub version: String,
     /// "registering" | "waiting_approval" | "ok" | "removed" | "offline"
     pub site: String,
     pub approval_code: String,
@@ -312,6 +313,7 @@ pub fn start(dir: PathBuf, notify: Notifier) -> Arc<Shared> {
     let sh = Arc::new(Shared {
         dir,
         status: Mutex::new(Status {
+            version: env!("CARGO_PKG_VERSION").into(),
             site: "registering".into(),
             c2: "connecting".into(),
             c2_url: cfg.c2_url.clone(),

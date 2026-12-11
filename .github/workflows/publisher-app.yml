@@ -34,6 +34,10 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           cache-workspaces: app
+      - name: Read the version
+        id: ver
+        shell: bash
+        run: echo "v=$(grep -m1 '^version' app/Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
       - name: Build
         working-directory: app/desktop
         run: npx --yes @tauri-apps/cli@2 build --ci
@@ -48,15 +52,22 @@ jobs:
         with:
           name: event-results-publisher-windows
           path: out/*
+      - name: Remove this platform's older files from the download page
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view publisher-latest --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' 2>/dev/null \
+            | grep -E '\.exe$' | while read -r a; do gh release delete-asset publisher-latest "$a" --repo "$GITHUB_REPOSITORY" -y; done || true
       - name: Publish the download (rolling pre-release)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: publisher-latest
-          name: Event Results Publisher (latest build)
+          name: Event Results Publisher ${{ steps.ver.outputs.v }} (latest build)
           prerelease: true
           make_latest: false
           body: |
-            Latest build of the Event Results Publisher.
+            Latest build of the Event Results Publisher (version ${{ steps.ver.outputs.v }}). Every version is also kept under its own publisher-v<version> release.
             Windows
             - Installer (no admin needed): the -setup.exe file
             - Portable: the portable .exe, runs directly (e.g. from a USB stick)
@@ -64,6 +75,14 @@ jobs:
             Mac (Apple Silicon and Intel, macOS 11+)
             - The .dmg: open it and drag the app to Applications. Or the .app.zip.
             - Not signed yet: the first open is blocked. Open System Settings > Privacy & Security, scroll down, click "Open Anyway" next to Event Results Publisher, then confirm.
+          files: out/*
+      - name: Keep this version (publisher-v${{ steps.ver.outputs.v }})
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: publisher-v${{ steps.ver.outputs.v }}
+          name: Event Results Publisher ${{ steps.ver.outputs.v }}
+          prerelease: true
+          make_latest: false
           files: out/*
 
   macos:
@@ -75,6 +94,10 @@ jobs:
         with:
           cache-workspaces: app
           target: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Read the version
+        id: ver
+        shell: bash
+        run: echo "v=$(grep -m1 '^version' app/Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
       - name: Build (universal, unsigned)
         working-directory: app/desktop
         run: npx --yes @tauri-apps/cli@2 build --ci --target universal-apple-darwin --bundles app,dmg
@@ -89,10 +112,25 @@ jobs:
         with:
           name: event-results-publisher-mac
           path: out/*
+      - name: Remove this platform's older files from the download page
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view publisher-latest --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' 2>/dev/null \
+            | grep -E '\.(dmg|zip)$' | while read -r a; do gh release delete-asset publisher-latest "$a" --repo "$GITHUB_REPOSITORY" -y; done || true
       - name: Add to the download page
         uses: softprops/action-gh-release@v2
         with:
           tag_name: publisher-latest
+          prerelease: true
+          make_latest: false
+          files: out/*
+      - name: Keep this version (publisher-v${{ steps.ver.outputs.v }})
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: publisher-v${{ steps.ver.outputs.v }}
+          name: Event Results Publisher ${{ steps.ver.outputs.v }}
           prerelease: true
           make_latest: false
           files: out/*

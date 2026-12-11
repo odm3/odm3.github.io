@@ -20,7 +20,7 @@
 
   function render(st) {
     S = st;
-    $("who").textContent = "This computer: " + (st.machine_name || "");
+    $("who").textContent = "This computer: " + (st.machine_name || "") + " · version " + (st.version || "");
 
     var site = {
       ok: ["good", "Approved. Uploads go to results.blackmathnerd.app."],
