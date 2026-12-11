@@ -38,14 +38,15 @@ const DATA = {
 };
 
 test("health needs no auth", async () => {
-  assert.deepEqual((await call(env(), "GET", "/v1/health")).body, { ok: true });
+  assert.deepEqual((await call(env(), "GET", "/v1/health")).body, { ok: true, adminTokenSet: true });
 });
 
 test("admin routes reject a missing or wrong token", async () => {
   const e = env();
   assert.equal((await call(e, "POST", "/v1/admin/events", { body: { code: "ABC123" } })).status, 401);
   assert.equal((await call(e, "POST", "/v1/admin/events", { token: "nope", body: { code: "ABC123" } })).status, 401);
-  assert.equal((await call({ DATA: new FakeR2() }, "POST", "/v1/admin/events", { token: "", body: { code: "ABC123" } })).status, 401);
+  assert.equal((await call({ DATA: new FakeR2() }, "POST", "/v1/admin/events", { token: "", body: { code: "ABC123" } })).status, 503);
+  assert.equal((await call({ DATA: new FakeR2(), ADMIN_TOKEN: ADMIN + "\n" }, "GET", "/v1/admin/overview", { token: ADMIN })).status, 200);
 });
 
 test("creating an event issues a key, stores only its hash, and lists the event", async () => {

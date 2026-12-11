@@ -69,10 +69,17 @@ function bearer(request) {
   return h.startsWith("Bearer ") ? h.slice(7).trim() : "";
 }
 
+function adminToken(env) {
+  // tolerate a newline or spaces pasted along with the secret
+  return typeof env.ADMIN_TOKEN === "string" ? env.ADMIN_TOKEN.trim() : "";
+}
+
 function requireAdmin(request, env) {
-  if (!env.ADMIN_TOKEN || !timingSafeEqual(bearer(request), env.ADMIN_TOKEN)) {
-    throw new HttpError(401, "Admin token required.");
+  const want = adminToken(env);
+  if (!want) {
+    throw new HttpError(503, "The Worker has no ADMIN_TOKEN yet. Add it as a secret: Workers & Pages > dmvrise-api > Settings > Variables and Secrets.");
   }
+  if (!timingSafeEqual(bearer(request), want)) throw new HttpError(401, "Admin token required.");
 }
 
 async function eventFromKey(request, env) {
@@ -298,7 +305,7 @@ async function route(request, env) {
   }
   if (parts[0] !== "v1") throw new HttpError(404, "Not found.");
 
-  if (m === "GET" && parts[1] === "health") return json({ ok: true });
+  if (m === "GET" && parts[1] === "health") return json({ ok: true, adminTokenSet: !!adminToken(env) });
 
   // A machine asks to be registered: it gets a token now that only works once an admin approves its code.
   if (m === "POST" && parts[1] === "devices" && parts[2] === "start") {
