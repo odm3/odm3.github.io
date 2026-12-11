@@ -1,0 +1,63 @@
+name: Publisher app
+
+on:
+  push:
+    branches: [master]
+    paths: ["app/**", ".github/workflows/publisher-app.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publisher-app
+  cancel-in-progress: true
+
+jobs:
+  core:
+    name: Core tests (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache-workspaces: app
+      - name: Build and test the publisher core
+        working-directory: app
+        run: cargo test -p c2pub-core --locked
+
+  windows:
+    name: Windows installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache-workspaces: app
+      - name: Build
+        working-directory: app/desktop
+        run: npx --yes @tauri-apps/cli@2 build --ci
+      - name: Collect files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item app/target/release/bundle/nsis/*.exe out/
+          Copy-Item app/target/release/event-results-publisher.exe "out/Event Results Publisher (portable).exe"
+          Get-ChildItem out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: event-results-publisher-windows
+          path: out/*
+      - name: Publish the download (rolling pre-release)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: publisher-latest
+          name: Event Results Publisher (latest build)
+          prerelease: true
+          make_latest: false
+          body: |
+            Latest Windows build of the Event Results Publisher, built from ${{ github.sha }}.
+            - Installer (no admin needed): the -setup.exe file
+            - Portable: run the (portable).exe directly, e.g. from a USB stick
+            Not code-signed yet: Windows SmartScreen shows "Windows protected your PC" -> More info -> Run anyway.
+          files: out/*

@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Event Results Publisher</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#111214);--ink:light-dark(#111214,#f3f3f1);--mute:light-dark(#5d6168,#a4a8ae);--rule:light-dark(#e3e4e6,#2a2c30);--panel:light-dark(#f5f5f4,#1a1b1e);--sign:#ffcc00;--ok:light-dark(#18794e,#5bd49a);--bad:light-dark(#c81e2a,#ff6b74)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Segoe UI",system-ui,sans-serif;user-select:none;-webkit-user-select:none}
+main{padding:18px 20px 24px}
+h1{font-size:22px;margin:0;letter-spacing:-.01em}
+.who{color:var(--mute);font-size:13px;margin:2px 0 14px}
+.banner{border-radius:10px;padding:12px 14px;font-weight:600;margin-bottom:14px;border:2px solid var(--ink)}
+.banner.ok{background:var(--sign);border-color:var(--sign);color:#111214}
+.banner.warn{border-color:var(--bad);color:var(--bad)}
+.card{border:1px solid var(--rule);border-radius:10px;padding:12px 14px;margin-bottom:12px}
+.card h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute);margin:0 0 6px;font-weight:700}
+.state{font-weight:600}
+.state.good::before,.state.bad::before,.state.wait::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:8px;vertical-align:1px}
+.state.good::before{background:var(--ok)}.state.bad::before{background:var(--bad)}.state.wait::before{background:var(--sign)}
+.code{font:700 30px ui-monospace,Consolas,monospace;letter-spacing:.08em;margin:6px 0 2px;user-select:text;-webkit-user-select:text}
+.hint{color:var(--mute);font-size:13px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}
+button{font:600 14px "Segoe UI",system-ui,sans-serif;padding:7px 12px;border-radius:8px;border:2px solid var(--ink);background:var(--bg);color:var(--ink);cursor:pointer}
+button.go{background:var(--sign);border-color:var(--sign);color:#111214}
+input[type=text]{font:14px "Segoe UI",system-ui,sans-serif;padding:7px 10px;border:2px solid var(--ink);border-radius:8px;background:var(--bg);color:var(--ink);flex:1;min-width:0;user-select:text;-webkit-user-select:text}
+dl{display:grid;grid-template-columns:auto 1fr;gap:2px 14px;margin:6px 0 0}
+dt{color:var(--mute)}dd{margin:0;font-weight:600;overflow-wrap:anywhere}
+details{margin-top:8px}summary{cursor:pointer;color:var(--mute);font-size:13px}
+pre{background:var(--panel);border-radius:8px;padding:10px;font:12px/1.45 ui-monospace,Consolas,monospace;max-height:220px;overflow:auto;white-space:pre-wrap;user-select:text;-webkit-user-select:text}
+footer{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;color:var(--mute);font-size:13px;margin-top:6px}
+label{display:flex;align-items:center;gap:6px;cursor:pointer}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>Event results publisher</h1>
+<div class="who" id="who"></div>
+<div class="banner" id="banner" role="status" aria-live="polite">Starting…</div>
+
+<section class="card">
+<h2>Results site</h2>
+<div class="state" id="siteState"></div>
+<div id="siteCode" hidden>
+<div class="code" id="siteCodeVal"></div>
+<div class="hint">Ask the site admin to approve this code on the admin page. This happens once per computer.</div>
+<div class="row"><button id="openAdmin">Open admin page</button></div>
+</div>
+<div class="row" id="siteAgain" hidden><button class="go" id="registerAgain">Register again</button></div>
+</section>
+
+<section class="card">
+<h2>Competition Control (C2)</h2>
+<div class="state" id="c2State"></div>
+<div id="c2Code" hidden>
+<div class="code" id="c2CodeVal"></div>
+<div class="hint">In C2, open Devices, find this code and approve it with the <b>Display</b> role. Needed once for each event in C2.</div>
+</div>
+<details id="c2More">
+<summary>C2 is on another computer</summary>
+<div class="hint" style="margin-top:6px">Type that computer's address on the C2 network, e.g. 192.168.1.20.</div>
+<div class="row"><input type="text" id="c2Url" placeholder="localhost" aria-label="C2 address"><button id="saveC2">Save</button></div>
+</details>
+</section>
+
+<section class="card">
+<h2>Event</h2>
+<div class="state" id="evState"></div>
+<dl id="evInfo" hidden>
+<dt>Code</dt><dd id="evCode"></dd>
+<dt>Schedule</dt><dd id="evSched"></dd>
+<dt>Scored matches</dt><dd id="evScored"></dd>
+<dt>Last upload</dt><dd id="evUp"></dd>
+</dl>
+<div class="row" id="evLinks" hidden><button id="openResults">Open results</button><button id="openAnn">Open announcer</button></div>
+<details>
+<summary>Publish a test event</summary>
+<div class="hint" style="margin-top:6px">Events that aren't linked to RECF aren't published. To publish one anyway (for testing), give it a code. Leave blank for normal events.</div>
+<div class="row"><input type="text" id="override" placeholder="e.g. TEST-1" aria-label="Test event code"><button id="saveOverride">Save</button></div>
+</details>
+</section>
+
+<details>
+<summary>Activity</summary>
+<pre id="log"></pre>
+</details>
+
+<footer>
+<label><input type="checkbox" id="autostart"> Start when Windows starts</label>
+<span>Closing this window keeps it running in the tray. <button id="checkNow">Check now</button></span>
+</footer>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
