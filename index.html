@@ -297,7 +297,13 @@ function start() {
   if (!key || key == "index.html") { showList(); return; }
   EV.list().then(function (l) {
     var e = l.find(function (x) { return [x.code, x.slug].some(function (v) { return v && String(v).toLowerCase() === key; }); });
-    if (e) open(e); else fail("No event found for “" + segs[0] + "”.");
+    if (e) return open(e);
+    // The list is cached for up to a minute, so an event published moments ago may not be in it yet:
+    // look for the event itself before giving up.
+    getJSON(EV.data + "events/" + encodeURIComponent(segs[0]) + "/meta.json").then(function (m) {
+      if (m && m.code && m.status != "hidden") open(Object.assign({source: "cloud", slug: m.code}, m));
+      else fail("No event found for “" + segs[0] + "”.");
+    }, function () { fail("No event found for “" + segs[0] + "”. If it was just published, reload in a minute."); });
   }, function () { fail("Couldn't load the event list. Check the connection and reload."); });
 }
 if (document.readyState == "loading") document.addEventListener("DOMContentLoaded", start); else start();
