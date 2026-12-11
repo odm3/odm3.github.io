@@ -1,0 +1,17 @@
+{
+  // dmvrise-api: deploy with Workers Builds (connect this repo, root directory cloud/worker)
+  // or locally: cd cloud/worker && npx wrangler deploy
+  "name": "dmvrise-api",
+  "main": "src/index.js",
+  "compatibility_date": "2025-09-01",
+  "workers_dev": true,
+  "routes": [
+    { "pattern": "api.blackmathnerd.app", "custom_domain": true }
+  ],
+  "r2_buckets": [
+    { "binding": "DATA", "bucket_name": "dmvrise-data" }
+  ],
+  "observability": { "enabled": true }
+  // Secret (set once, never committed):  npx wrangler secret put ADMIN_TOKEN
+  // or Cloudflare dashboard -> Workers & Pages -> dmvrise-api -> Settings -> Variables and Secrets
+}

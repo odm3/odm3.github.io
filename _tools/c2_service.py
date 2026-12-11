@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Run the C2 score publisher in the background on macOS, Windows or Linux.
 
-    c2-results start [site] [port]   start publishing (default: route1rumble, LAN port 8080)
+    c2-results setup                 one time per event: paste the event key, pair with C2, check it all lines up
+    c2-results schedule              publish the schedule from C2 (only when you say so; it never auto-updates)
+    c2-results start [port]          start publishing (LAN port 8080 by default)
+    c2-results start <site> [port]   legacy git mode for an event folder in this repo
     c2-results stop                  stop it (and don't start again at login)
     c2-results status                running? which event? LAN addresses, last log lines
     c2-results logs                  follow the log (Ctrl-C stops watching, not the publisher)
@@ -9,6 +12,9 @@
     c2-results final [site]          after awards: stop the service, publish award winners, mark results final
     c2-results pair-control          pair the announcer match-control device (approve it as Head Referee)
     c2-results set-pin               set the PIN the announcer types to start/stop matches
+
+  c2-results admin create <code> --title "..." --date YYYY-MM-DD    (site admin) register an event, get its key
+  c2-results admin revoke <code> <key> | admin status <code> live|final|hidden
 
   macOS/Linux: _tools/c2-results ...     Windows: _tools\\c2-results ...
   C2 on another port: set C2_URL, e.g. C2_URL=http://localhost:53300
@@ -34,6 +40,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 PUBLISHER = HERE / "c2_publish.py"
+sys.path.insert(0, str(HERE))
+import c2_cloud  # noqa: E402
 TOKEN = Path.home() / ".c2_publish_token"
 LABEL = "org.enginotic6.c2-publisher"
 TASK = "C2 Publisher"
@@ -93,11 +101,16 @@ def lan_urls(port):
     except OSError:
         pass
     ips = sorted(i for i in ips if not i.startswith("127."))
+    cfg = c2_cloud.load_config()
+    if cfg:
+        code = cfg.get("code", "")
+        return [f"http://{ip}:{port}/announcer/{code}    http://{ip}:{port}/{code}" for ip in ips] \
+            or [f"http://<this computer's IP>:{port}/{code}"]
     return [f"http://{ip}:{port}/announcer.html    http://{ip}:{port}/" for ip in ips] or [f"http://<this computer's IP>:{port}/"]
 
 
 def publisher_args(site, port, c2):
-    args = [str(PUBLISHER), "--site", site, "--serve", str(port), "--c2", c2, "--log", str(LOG)]
+    args = [str(PUBLISHER), *(["--site", site] if site else []), "--serve", str(port), "--c2", c2, "--log", str(LOG)]
     if os.environ.get("C2_CONTROL", "").lower() in ("off", "0", "no"):
         args.append("--no-control")
     return args
@@ -221,14 +234,20 @@ def pair(c2):
         die("pairing didn't finish.")
 
 
-def cmd_start(site="route1rumble", port="8080"):
+def cmd_start(site=None, port=None):
     c2 = os.environ.get("C2_URL", "http://localhost:53243")
-    if not (REPO / site / "schedule.js").exists():
-        die(f"no {site}/schedule.js in {REPO}. Export the schedule first (see the runbook).")
+    if site and site.isdigit() and port is None:
+        site, port = None, site
+    port = port or "8080"
+    cfg = None if site else c2_cloud.load_config()
+    if not cfg:
+        site = site or "route1rumble"
+        if not (REPO / site / "schedule.js").exists():
+            die(f"no event key set up (run: c2-results setup), and no {site}/schedule.js in {REPO}.")
+        if shutil.which("git") is None:
+            die("git isn't on PATH. Install Git first, or use cloud publishing (c2-results setup).")
     if not str(port).isdigit():
         die("port must be a number")
-    if shutil.which("git") is None:
-        die("git isn't on PATH. Install Git first.")
     if not TOKEN.exists() or not TOKEN.read_text(encoding="utf-8").strip():
         print("Not paired with C2 yet (one time only).")
         if not DRY:
@@ -244,8 +263,13 @@ def cmd_start(site="route1rumble", port="8080"):
         print("It didn't stay running. Last log lines:", file=sys.stderr)
         sys.stderr.writelines(tail(20))
         sys.exit(1)
-    print(f"Publisher running in the background for '{site}'.")
-    print(f"  Public:  https://results.blackmathnerd.app/{site}/   (also https://odm3.github.io/{site}/)")
+    if cfg:
+        print(f"Publisher running in the background for {cfg.get('code')}.")
+        print(f"  Public:  https://results.blackmathnerd.app/{cfg.get('code')}   "
+              f"https://announcer.blackmathnerd.app/{cfg.get('code')}")
+    else:
+        print(f"Publisher running in the background for '{site}' (git mode).")
+        print(f"  Public:  https://results.blackmathnerd.app/{site}/   (also https://odm3.github.io/{site}/)")
     print("  Venue network (no internet needed):")
     for u in lan_urls(port):
         print("    " + u)
@@ -276,11 +300,12 @@ def cmd_status():
         except ValueError:
             pass
     if running():
-        print(f"Running: publishing '{st.get('site', '?')}' from {st.get('c2', '?')}. Venue network addresses:")
+        what = st.get("site") or (c2_cloud.load_config() or {}).get("code", "?")
+        print(f"Running: publishing '{what}' from {st.get('c2', '?')}. Venue network addresses:")
         for u in lan_urls(st.get("port", 8080)):
             print("    " + u)
     else:
-        print("Not running. Start with: c2-results start [site] [port]")
+        print("Not running. Start with: c2-results start [port]")
     lines = tail()
     if lines:
         print(f"--- last log lines ({LOG})")
@@ -305,15 +330,60 @@ def cmd_logs():
             print()
 
 
-def cmd_final(site="route1rumble"):
+def cmd_final(site=None):
     c2 = os.environ.get("C2_URL", "http://localhost:53243")
     if running():
         remove()
         print("Stopped the background publisher.")
-    r = subprocess.run([sys.executable, str(PUBLISHER), "--site", site, "--c2", c2, "--final"])
+    cfg = None if site else c2_cloud.load_config()
+    site = None if cfg else (site or "route1rumble")
+    r = subprocess.run([sys.executable, str(PUBLISHER), *(["--site", site] if site else []), "--c2", c2, "--final"])
     if r.returncode == 0:
-        print(f"Final results with awards published for '{site}'. Live in about a minute.")
+        print(f"Final results with awards published for {cfg['code'] if cfg else site}.")
     sys.exit(r.returncode)
+
+
+def cmd_setup(*rest):
+    """Save this event's key, pair with C2, and check the key's event is the one C2 has loaded."""
+    import getpass
+    import urllib.error
+    api = os.environ.get("C2_API", c2_cloud.DEFAULT_API)
+    old = c2_cloud.load_config()
+    if old:
+        print(f"This computer is set up for {old.get('code')}. Entering a new key replaces it.")
+    key = getpass.getpass("Event key from the site admin (starts evk_, input hidden): ").strip()
+    if not key.startswith("evk_"):
+        die("that doesn't look like an event key (they start with evk_).")
+    try:
+        me = c2_cloud.call(api, "GET", "/v1/whoami", key)
+    except c2_cloud.CloudError as e:
+        die(f"the results API refused that key ({e}). Check you copied all of it.")
+    except (urllib.error.URLError, OSError) as e:
+        die(f"can't reach {api} ({getattr(e, 'reason', e)}). Setup needs the internet once.")
+    if running():
+        remove()
+        print("Stopped the publisher that was running for the previous event.")
+    c2_cloud.save_config({"api": api, "key": key, "code": me["code"]})
+    print(f"Key OK: {me['code']} {('- ' + me['title']) if me.get('title') else ''}. Saved to {c2_cloud.CONFIG}.")
+    c2 = os.environ.get("C2_URL", "http://localhost:53243")
+    if not TOKEN.exists() or not TOKEN.read_text(encoding="utf-8").strip():
+        print("Now pair with C2 (one time per computer).")
+        pair(c2)
+    print("\nNext:")
+    if not me.get("schedule"):
+        print("  c2-results schedule     once the schedule is final in C2")
+    print("  c2-results start        on event day (keeps running in the background)")
+
+
+def cmd_schedule():
+    c2 = os.environ.get("C2_URL", "http://localhost:53243")
+    r = subprocess.run([sys.executable, str(PUBLISHER), "--c2", c2, "--export-schedule"])
+    sys.exit(r.returncode)
+
+
+def cmd_admin(*rest):
+    sys.argv = [str(HERE / "c2_cloud.py"), *rest]
+    c2_cloud.main()
 
 
 def cmd_pair_control():
@@ -327,7 +397,7 @@ def cmd_pair_control():
 def cmd_set_pin():
     r = subprocess.run([sys.executable, str(PUBLISHER), "--set-control-pin"])
     if r.returncode == 0 and running():
-        print("Restart the publisher to pick it up: c2-results start [site]")
+        print("Restart the publisher to pick it up: c2-results start")
     sys.exit(r.returncode)
 
 
@@ -340,13 +410,14 @@ def cmd_pair():
     pair(os.environ.get("C2_URL", "http://localhost:53243"))
     print("Paired.")
     if was:
-        print("The publisher was running; start it again with: c2-results start [site] [port]")
+        print("The publisher was running; start it again with: c2-results start")
 
 
 def main():
     args = sys.argv[1:]
     cmds = {"start": cmd_start, "stop": cmd_stop, "status": cmd_status, "logs": cmd_logs, "pair": cmd_pair,
-            "final": cmd_final, "pair-control": cmd_pair_control, "set-pin": cmd_set_pin}
+            "final": cmd_final, "pair-control": cmd_pair_control, "set-pin": cmd_set_pin,
+            "setup": cmd_setup, "schedule": cmd_schedule, "admin": cmd_admin}
     if not args or args[0] not in cmds:
         print(__doc__.strip())
         sys.exit(1)
@@ -354,6 +425,8 @@ def main():
         cmd_start(*args[1:3])
     elif args[0] == "final":
         cmd_final(*args[1:2])
+    elif args[0] == "admin":
+        cmd_admin(*args[1:])
     else:
         cmds[args[0]]()
 

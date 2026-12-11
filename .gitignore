@@ -6,3 +6,5 @@ vendor
 live.json
 .live.json.tmp
 __pycache__/
+node_modules/
+.wrangler/

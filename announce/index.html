@@ -118,60 +118,147 @@ button#follow[aria-pressed=true]::before{content:"";display:inline-block;width:9
 <div class="box"><h3>Last result</h3><div id="last"></div></div>
 <div class="box"><h3>On deck</h3><div id="deck"></div></div>
 </div>
-<p class="keys">Keys: → or space for next, ← for previous. Moving by hand pauses Follow live. On the tournament network (publisher run with --serve) Follow live tracks the match loaded on each field within a few seconds; online it follows the first unscored match. <a id="mlink" href="https://results.blackmathnerd.app/">Match list</a></p>
+<p class="keys">Keys: → or space for next, ← for previous. Moving by hand pauses Follow live. While the event's publisher is running, Follow live tracks the match loaded on each field within seconds; otherwise it follows the first unscored match. <a id="mlink" href="/">Match list</a></p>
 </div>
 <script>
-window.RESULTS_ORIGIN = "https://results.blackmathnerd.app/";
-function showList() {
-  var st = document.createElement("style");
-  st.textContent = ".evl{max-width:760px;margin:0 auto;padding:40px max(16px,4vw)}.evl h1{font-size:clamp(32px,5vw,44px);line-height:1.05;margin:0 0 6px;letter-spacing:-.02em}.evl p{color:var(--mute);margin:0 0 24px}.evl a.ev{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 16px;padding:14px 16px;border:2px solid var(--ink);border-radius:12px;margin-bottom:12px;color:var(--ink);text-decoration:none}.evl a.ev:hover,.evl a.ev:focus-visible{background:color-mix(in srgb,var(--sign) 30%,var(--bg));outline:none}.evl a.ev b{font-size:20px;font-weight:800}.evl a.ev span{color:var(--mute);font-size:15px;grid-column:1/-1}.evl a.ev code{font:800 15px Overpass,sans-serif;align-self:center;white-space:nowrap}";
-  document.head.appendChild(st);
-  document.title = "Event Announcer";
-  var m = document.createElement("main"); m.className = "evl";
-  m.innerHTML = "<h1>Event announcer</h1><p>Pick an event, or go straight to /&lt;event code&gt;.</p><div id=\"evlist\">Loading events\u2026</div>";
-  document.body.replaceChildren(m);
-  var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]; }); };
-  fetch(RESULTS_ORIGIN + "events.json", {cache: "no-store"}).then(function (r) { return r.json(); }).then(function (list) {
-    list = (list || []).slice().sort(function (a, b) { return String(b.date).localeCompare(String(a.date)); });
-    document.getElementById("evlist").innerHTML = list.length ? list.map(function (e) {
-      var k = e.code || e.slug;
-      return '<a class="ev" href="/' + encodeURIComponent(k) + '"><b>' + esc(e.title) + '</b><code>' + esc(k) + '</code><span>' +
-        esc([e.sub, e.date, e.status == "final" ? "Final results" : "Live"].filter(Boolean).join(" \u00b7 ")) + '</span></a>';
-    }).join("") : "No events yet.";
-  }).catch(function () { document.getElementById("evlist").textContent = "Couldn't load the event list."; });
-}
 (function () {
-  var raw = location.pathname.replace(/^\/+|\/+$/g, "").split("/")[0];
-  var key = decodeURIComponent(raw || "").toLowerCase();
-  function fail(msg) {
-    var d = document.createElement("div");
-    d.style.cssText = "font:18px/1.5 system-ui,sans-serif;padding:40px 20px;max-width:640px;margin:auto";
-    d.textContent = msg + " ";
-    var a = document.createElement("a"); a.href = "/"; a.textContent = "All events"; d.appendChild(a);
-    document.body.replaceChildren(d);
-  }
-  if (!key) { showList(); return; }
-  fetch(RESULTS_ORIGIN + "events.json", {cache: "no-store"}).then(function (r) { return r.json(); }).then(function (list) {
-    var e = (list || []).find(function (x) {
-      return [x.code, x.id, x.slug].some(function (v) { return v && String(v).toLowerCase() === key; });
-    });
-    if (!e) { fail("No event found for “" + decodeURIComponent(raw) + "”."); return; }
-    var base = RESULTS_ORIGIN + e.slug + "/";
+var C = window.EV_CONFIG || {};
+var PUB = /(^|\.)blackmathnerd\.app$|\.pages\.dev$|\.github\.io$/.test(location.hostname);
+var APP = "announcer";
+var EV = window.EV = {
+  app: APP, ns: "",
+  data: C.data || (PUB ? "https://data.blackmathnerd.app/" : location.origin + "/"),
+  legacy: C.legacy != null ? C.legacy : (PUB ? "https://results.blackmathnerd.app/" : ""),
+  results: C.results || (PUB ? "https://results.blackmathnerd.app/" : location.origin + "/"),
+  announcer: C.announcer || (PUB ? "https://announcer.blackmathnerd.app/" : location.origin + "/announcer/"),
+  liveUrl: function () { return "live.json"; }
+};
+EV.base = APP == "announcer" ? EV.announcer : EV.results;
+var esc = EV.esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]; }); };
+var getJSON = function (u) { return fetch(u, {cache: "no-cache"}).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); }); };
+var keyOf = function (e) { return e.code || e.slug; };
+
+EV.list = function () {
+  var cloud = getJSON(EV.data + "events/index.json").then(function (l) { return {ok: true, l: l}; }, function () { return {ok: false, l: []}; });
+  var legacy = EV.legacy ? getJSON(EV.legacy + "events.json").then(function (l) { return {ok: true, l: l}; }, function () { return {ok: false, l: []}; }) : Promise.resolve({ok: false, l: []});
+  return Promise.all([cloud, legacy]).then(function (r) {
+    if (!r[0].ok && !r[1].ok) throw new Error("no registry");
+    var seen = {}, out = [];
+    (r[0].l || []).forEach(function (e) { e = Object.assign({source: "cloud", slug: e.code}, e); seen[String(e.code).toLowerCase()] = 1; out.push(e); });
+    (r[1].l || []).forEach(function (e) { if (!seen[String(e.code || "").toLowerCase()]) out.push(Object.assign({}, e, {source: "legacy"})); });
+    return out.filter(function (e) { return e.status != "hidden"; })
+      .sort(function (a, b) { return String(b.date || "").localeCompare(String(a.date || "")); });
+  });
+};
+
+EV.helpers = function (R) {
+  R.matches = String(R.raw || "").split("|").filter(Boolean).map(function (s) {
+    var a = s.split(","), t = a[1].replace(/[AP]M/, "").split(":").map(Number), pm = /PM$/.test(a[1]);
+    return {id: a[0], time: a[1].replace(/(AM|PM)/, " $1"), min: ((t[0] % 12) + (pm ? 12 : 0)) * 60 + t[1], f: +a[2], red: [a[3], a[4]], blue: [a[5], a[6]]};
+  });
+  R.esc = esc;
+  return R;
+};
+
+function fail(msg) {
+  var d = document.createElement("main");
+  d.style.cssText = "font:18px/1.5 Overpass,system-ui,sans-serif;padding:48px 20px;max-width:640px;margin:auto";
+  d.textContent = msg + " ";
+  var a = document.createElement("a"); a.href = EV.base; a.textContent = "All events"; d.appendChild(a);
+  document.body.replaceChildren(d);
+}
+
+function open(e) {
+  var code = keyOf(e);
+  EV.event = e; EV.ns = code + ":";
+  var done = function () {
+    var raw = location.pathname.split("/").filter(Boolean).pop();
+    if (raw !== code) history.replaceState(null, "", new URL(EV.base).pathname + encodeURIComponent(code) + location.hash);
+    var a = document.getElementById("annlink"); if (a) a.href = EV.announcer + encodeURIComponent(code);
+    var m = document.getElementById("mlink"); if (m) m.href = EV.results + encodeURIComponent(code);
+    window.__boot();
+  };
+  if (e.source == "cloud") {
+    var base = EV.data + "events/" + encodeURIComponent(code) + "/";
+    getJSON(base + "schedule.json").then(function (s) {
+      window.R1R = EV.helpers(s);
+      window.R1R.load = function (cb) { getJSON(base + "live/data.json").then(function (d) { cb(d || {}); }, function () { cb({}); }); };
+      EV.liveUrl = function () { return base + "live/fields.json"; };
+      done();
+    }, function () { fail("“" + (e.title || code) + "” is registered, but its schedule hasn't been published yet. Check back closer to the event."); });
+  } else {
+    var lb = EV.legacy + e.slug + "/";
     var s = document.createElement("script");
-    s.src = base + "schedule.js";
+    s.src = lb + "schedule.js";
     s.onload = function () {
       window.R1R.load = function (cb) {
-        fetch(base + "data.json?t=" + Date.now(), {cache: "no-store"})
-          .then(function (r) { return r.ok ? r.json() : null; })
-          .then(function (d) { cb(d || {}); }).catch(function () { cb({}); });
+        fetch(lb + "data.json?t=" + Date.now(), {cache: "no-store"}).then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (d) { cb(d || {}); }, function () { cb({}); });
       };
-      var a = document.getElementById("mlink"); if (a) a.href = base;
-      if (e.code && raw !== e.code) history.replaceState(null, "", "/" + e.code + location.hash);
-      window.__boot();
+      EV.liveUrl = function () { return lb + "live.json?t=" + Date.now(); };
+      done();
     };
     s.onerror = function () { fail("Couldn't load this event's schedule."); };
     document.head.appendChild(s);
-  }).catch(function () { fail("Couldn't load the event list. Check the connection and reload."); });
+  }
+}
+
+function showList() {
+  var st = document.createElement("style");
+  st.textContent = ".evl{font:17px/1.5 Overpass,system-ui,sans-serif;color:var(--ink);background:var(--bg);min-height:100vh}\n.evl-w{max-width:960px;margin:0 auto;padding-left:max(16px,4vw);padding-right:max(16px,4vw)}\n.evl header{padding-top:clamp(28px,5vw,56px);padding-bottom:18px;position:static;border:0;background:none}\n.evl h1{font-weight:800;font-size:clamp(34px,6vw,52px);line-height:1.05;letter-spacing:-.02em;margin:0}\n.evl .evl-sub{color:var(--mute);margin:6px 0 0;font-size:17px}\n.evl #evl-q{margin-top:18px;width:100%;max-width:420px;height:48px;font:600 17px Overpass,sans-serif;padding:0 14px;border:2px solid var(--ink);border-radius:8px;background:var(--bg);color:var(--ink)}\n.evl #evl-q:focus{outline:3px solid #ffcc00;outline-offset:1px}\n.evl-live{background:#ffcc00;color:#111214;padding-block:clamp(18px,3vw,28px)}\n.evl h2{font-size:20px;font-weight:800;margin:0 0 10px;border:0;padding:0}\n.evl-ev{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;align-items:baseline;padding:14px 0;border-top:1px solid var(--rule)}\n.evl-live .evl-ev{border-top-color:rgba(17,18,20,.25)}\n.evl-ev:first-of-type{border-top:0}\n.evl a.evl-name{font-weight:800;font-size:clamp(20px,2.6vw,26px);line-height:1.15;color:inherit;text-decoration:none}\n.evl a.evl-name:hover,.evl a.evl-name:focus-visible{text-decoration:underline;outline:none}\n.evl-code{font-weight:800;font-size:15px;white-space:nowrap;border:2px solid currentColor;border-radius:6px;padding:0 8px}\n.evl-meta{font-size:15px;color:var(--mute)}\n.evl-live .evl-meta{color:rgba(17,18,20,.75)}\n.evl-links{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px 18px;font-size:15px;font-weight:600}\n.evl-links a{color:inherit}\n.evl-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#c81e2a;margin-right:8px;vertical-align:1px}\n.evl-sec{padding-block:clamp(22px,4vw,40px)}\n#evl-up{padding-bottom:0}\n.evl-empty{color:var(--mute)}\n.evl footer{border-top:1px solid var(--rule);padding-block:20px;color:var(--mute);font-size:14px}\n@media(max-width:600px){.evl-ev{grid-template-columns:minmax(0,1fr)}.evl-code{justify-self:start}}";
+  document.head.appendChild(st);
+  var ann = APP == "announcer";
+  document.title = ann ? "Event Announcer" : "Event Results";
+  var m = document.createElement("div"); m.className = "evl";
+  m.innerHTML = '<header class="evl-w"><h1>' + (ann ? "Event announcer" : "Event results") + '</h1><p class="evl-sub">' +
+    (ann ? "Pick an event to call matches from, or go straight to <b>/&lt;event code&gt;</b>."
+         : "Match schedules, live scores, rankings and awards for RECF events. Pick your event, or go straight to <b>/&lt;event code&gt;</b>.") +
+    '</p><input id="evl-q" type="search" placeholder="Search events or codes" aria-label="Search events" autocomplete="off"></header>' +
+    '<section class="evl-live" id="evl-live" hidden><div class="evl-w"><h2><span class="evl-dot"></span>Happening now</h2><div id="evl-livel"></div></div></section>' +
+    '<section class="evl-sec" id="evl-up" hidden><div class="evl-w"><h2>Coming up</h2><div id="evl-upl"></div></div></section>' +
+    '<section class="evl-sec"><div class="evl-w"><h2 id="evl-pasth">Past events</h2><div id="evl-pastl"><p class="evl-empty">Loading events…</p></div></div></section>' +
+    '<footer class="evl-w">Results come from each event\'s Competition Control system and are published by the event partner.</footer>';
+  document.body.replaceChildren(m);
+  var $ = function (id) { return document.getElementById(id); };
+  var fmt = function (d) { var p = String(d || "").split("-").map(Number); return p.length < 3 ? (d || "") : new Date(p[0], p[1] - 1, p[2]).toLocaleDateString([], {weekday: "short", month: "short", day: "numeric", year: "numeric"}); };
+  var day = function (e) { var p = String(e.date || "").split("-").map(Number); return p.length == 3 ? new Date(p[0], p[1] - 1, p[2]).getTime() : NaN; };
+  var E = [];
+  function row(e) {
+    var k = encodeURIComponent(keyOf(e)), r = EV.results + k, a = EV.announcer + k, fin = e.status == "final";
+    var links = ann ? '<a href="' + a + '">Announce</a><a href="' + r + '">Match list</a>'
+      : '<a href="' + r + '">Matches and scores</a><a href="' + r + '#rankings">Rankings</a>' + (fin ? '<a href="' + r + '#awards">Awards</a>' : "") + '<a href="' + a + '">Announcer view</a>';
+    return '<div class="evl-ev"><a class="evl-name" href="' + (ann ? a : r) + '">' + esc(e.title || keyOf(e)) + '</a>' +
+      (e.code ? '<span class="evl-code">' + esc(e.code) + "</span>" : "<span></span>") +
+      '<span class="evl-meta">' + esc([e.sub, fmt(e.date), fin ? "Final results" : ""].filter(Boolean).join(" · ")) + "</span>" +
+      '<span class="evl-links">' + links + "</span></div>";
+  }
+  function paint() {
+    var q = $("evl-q").value.trim().toLowerCase();
+    var f = E.filter(function (e) { return !q || [e.title, e.sub, e.code, e.slug].some(function (v) { return v && String(v).toLowerCase().indexOf(q) >= 0; }); });
+    var t = new Date(), today = new Date(t.getFullYear(), t.getMonth(), t.getDate()).getTime();
+    var live = f.filter(function (e) { return e.status != "final" && day(e) <= today && day(e) >= today - 86400000; });
+    var up = f.filter(function (e) { return e.status != "final" && day(e) > today; }).reverse();
+    var past = f.filter(function (e) { return live.indexOf(e) < 0 && up.indexOf(e) < 0; });
+    $("evl-live").hidden = !live.length; $("evl-livel").innerHTML = live.map(row).join("");
+    $("evl-up").hidden = !up.length; $("evl-upl").innerHTML = up.map(row).join("");
+    $("evl-pasth").textContent = live.length || up.length ? "Past events" : "Events";
+    $("evl-pastl").innerHTML = past.length ? past.map(row).join("") : '<p class="evl-empty">' + (q ? "No events match that search." : "No past events yet.") + "</p>";
+  }
+  $("evl-q").addEventListener("input", paint);
+  EV.list().then(function (l) { E = l; paint(); }, function () { $("evl-pastl").innerHTML = '<p class="evl-empty">Couldn\'t load the event list. Reload to try again.</p>'; });
+}
+
+var segs = location.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+if (segs[0] == "announcer" && !PUB) segs.shift();
+var key = (segs[0] || "").toLowerCase();
+function start() {
+  if (!key || key == "index.html") { showList(); return; }
+  EV.list().then(function (l) {
+    var e = l.find(function (x) { return [x.code, x.id, x.c2id, x.slug].some(function (v) { return v && String(v).toLowerCase() === key; }); });
+    if (e) open(e); else fail("No event found for “" + segs[0] + "”.");
+  }, function () { fail("Couldn't load the event list. Check the connection and reload."); });
+}
+if (document.readyState == "loading") document.addEventListener("DOMContentLoaded", start); else start();
 })();
 </script>
 <script>
@@ -180,9 +267,9 @@ const R=window.R1R,FIELDS=R.fields,M=R.matches,esc=R.esc;
 const $=id=>document.getElementById(id);
 let D={},field=-1,cur=0,follow=true,LIVE=null;
 const HASH0=location.hash.length>1;
-try{follow=localStorage.getItem("r1r-ann-follow")!=="0"}catch(e){}
+try{follow=localStorage.getItem(EV.ns+"r1r-ann-follow")!=="0"}catch(e){}
 $("bt").textContent=(R.event||{}).title||"Event";document.title=((R.event||{}).title||"Event")+" Announcer";
-try{field=+(localStorage.getItem("r1r-ann-field")??-1)}catch(e){}
+try{field=+(localStorage.getItem(EV.ns+"r1r-ann-field")??-1)}catch(e){}
 const list=()=>M.map((m,i)=>i).filter(i=>field<0||M[i].f==field);
 const sc=id=>(D.scores||{})[id];
 const team=t=>(D.teams||{})[t]||{};
@@ -209,9 +296,9 @@ $("deck").innerHTML=L.slice(pos+1,pos+4).map(i=>{const x=M[i];return `<div class
 $("prev").disabled=pos<=0;$("next").disabled=pos>=L.length-1;
 $("pick").value=String(cur);
 if(location.hash!="#"+slug(m.id))history.replaceState(null,"","#"+slug(m.id));
-try{localStorage.setItem("r1r-ann-cur",cur)}catch(e){}
+try{localStorage.setItem(EV.ns+"r1r-ann-cur",cur)}catch(e){}
 }
-function setFollow(v){follow=v;$("follow").setAttribute("aria-pressed",String(v));try{localStorage.setItem("r1r-ann-follow",v?"1":"0")}catch(e){}}
+function setFollow(v){follow=v;$("follow").setAttribute("aria-pressed",String(v));try{localStorage.setItem(EV.ns+"r1r-ann-follow",v?"1":"0")}catch(e){}}
 function manual(){if(follow)setFollow(false)}
 const idx=name=>M.findIndex(m=>m.id==name);
 const liveRows=()=>LIVE?(LIVE.fields||[]).filter(x=>field<0||FIELDS.indexOf(x.field)==field):[];
@@ -269,15 +356,15 @@ $("next").addEventListener("click",()=>step(1));
 $("follow").addEventListener("click",()=>{setFollow(!follow);track();show()});
 $("now").addEventListener("click",e=>{const b=e.target.closest("[data-m]");if(!b)return;const i=idx(b.dataset.m);if(i>=0){manual();cur=i;show()}});
 $("pick").addEventListener("change",e=>{manual();cur=+e.target.value;show()});
-$("fld").addEventListener("change",e=>{field=+e.target.value;try{localStorage.setItem("r1r-ann-field",field)}catch(x){}track();show()});
+$("fld").addEventListener("change",e=>{field=+e.target.value;try{localStorage.setItem(EV.ns+"r1r-ann-field",field)}catch(x){}track();show()});
 document.addEventListener("keydown",e=>{if(e.target.closest("select"))return;if(e.key=="ArrowRight"||e.key==" "){e.preventDefault();step(1)}else if(e.key=="ArrowLeft"){e.preventDefault();step(-1)}});
 const fromHash=()=>{const h=decodeURIComponent(location.hash.slice(1)).toUpperCase();const i=M.findIndex(m=>slug(m.id).toUpperCase()==h);if(i>=0){cur=i;return true}return false};
 window.addEventListener("hashchange",()=>{const before=cur;if(fromHash()&&cur!=before){manual();show()}});
 let first=true;
-const pull=()=>R.load(d=>{D=d;mergeElims();if(first){first=false;if(HASH0&&fromHash())setFollow(false);else{let saved=null;try{saved=localStorage.getItem("r1r-ann-cur")}catch(e){}cur=saved!=null&&M[+saved]?+saved:firstUnscored()}}track();show()});
+const pull=()=>R.load(d=>{D=d;mergeElims();if(first){first=false;if(HASH0&&fromHash())setFollow(false);else{let saved=null;try{saved=localStorage.getItem(EV.ns+"r1r-ann-cur")}catch(e){}cur=saved!=null&&M[+saved]?+saved:firstUnscored()}}track();show()});
 $("ctrl").addEventListener("click",e=>{const b=e.target.closest("button[data-a]");if(b&&!b.disabled)control(b.dataset.a)});
 probeCtrl();setInterval(probeCtrl,30000);
-const pollLive=()=>fetch("live.json?t="+Date.now(),{cache:"no-store"}).then(r=>r.ok?r.json():null).then(j=>{LIVE=j&&j.updated&&Date.now()-Date.parse(j.updated)<90000?j:null}).catch(()=>{LIVE=null}).then(()=>{track();if(!first)show()});
+const pollLive=()=>fetch(EV.liveUrl(),{cache:"no-store"}).then(r=>r.ok?r.json():null).then(j=>{LIVE=j&&j.updated&&Date.now()-Date.parse(j.updated)<90000?j:null}).catch(()=>{LIVE=null}).then(()=>{track();if(!first)show()});
 setFollow(follow);
 pull();pollLive();
 setInterval(pull,60000);

@@ -3,86 +3,418 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Event Results</title>
+<title>Route 1 Rumble Matches</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
-/* VOICE everyday directory: find your event fast, on a phone, in a gym
-   IDEA a highway exit list: big event names, the code like an exit number, live events flagged in sign yellow
-   PICTURE the event list itself; live events lead in a yellow band, past events below as a dated list
-   COLOUR white ground, near-black ink, sign yellow for live, alliance red/blue only as small accents
-   TYPE Overpass 800 for names and codes, Overpass for text
-   LAYOUT title, search, live band, past list; phone: one column, same order */
-:root{color-scheme:light dark;--bg:light-dark(#ffffff,#111214);--ink:light-dark(#111214,#f3f3f1);--mute:light-dark(#5d6168,#a4a8ae);--rule:light-dark(#e3e4e6,#2a2c30);--sign:#ffcc00;--signink:#111214;--panel:light-dark(#f5f5f4,#1a1b1e)}
+/* VOICE everyday event tool, read on phones in the stands
+   IDEA a highway guide sign: Route 1 shield, black on white, sign yellow for "you are here"
+   PICTURE the match list itself, large hanging times, red and blue alliances with scores
+   COLOUR white ground, near-black ink, alliance red and blue, sign yellow for my team
+   TYPE Overpass 800 for times, scores and titles, Overpass for text
+   LAYOUT title row with shield, sticky team/field/view controls, list fills the page; phone: time row then alliances */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#111214);--ink:light-dark(#111214,#f3f3f1);--mute:light-dark(#5d6168,#a4a8ae);--rule:light-dark(#e3e4e6,#2a2c30);--red:light-dark(#d4202c,#ff5a63);--redbg:light-dark(#fdecec,#2e1517);--blue:light-dark(#1d5fd6,#6ea2ff);--bluebg:light-dark(#eaf1fd,#14203a);--sign:#ffcc00;--signink:#111214;--panel:light-dark(#f5f5f4,#1a1b1e)}
 :root[data-theme=light]{color-scheme:light}
 :root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 Overpass,system-ui,sans-serif;overflow-x:clip}
-.wrap{max-width:960px;margin:0 auto;padding-left:max(16px,4vw);padding-right:max(16px,4vw)}
-header{padding-top:clamp(28px,5vw,56px);padding-bottom:18px}
-h1{font-weight:800;font-size:clamp(34px,6vw,52px);line-height:1.05;letter-spacing:-.02em;margin:0}
-.sub{color:var(--mute);margin:6px 0 0}
-.find{margin-top:18px;max-width:420px}
-.find input{width:100%;height:48px;font:600 17px Overpass,sans-serif;padding:0 14px;border:2px solid var(--ink);border-radius:8px;background:var(--bg);color:var(--ink)}
+html{scroll-padding-top:160px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Overpass,system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:1040px;margin:0 auto;padding-left:max(16px,4vw);padding-right:max(16px,4vw)}
+header{padding-top:clamp(20px,4vw,40px);padding-bottom:16px}
+.hd{display:flex;gap:18px;align-items:center}
+.hd svg{flex:none;width:64px;height:68px}
+h1{font-weight:800;font-size:clamp(30px,5vw,46px);line-height:1.05;letter-spacing:-.02em;margin:0;text-wrap:balance}
+.sub{color:var(--mute);margin:4px 0 0;font-size:15px}
+.bar{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--rule);padding-block:12px}
+.ctl{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.find{position:relative;flex:1 1 200px;max-width:300px}
+.find input{width:100%;height:46px;font:600 17px Overpass,sans-serif;padding:0 44px 0 14px;border:2px solid var(--ink);border-radius:8px;background:var(--bg);color:var(--ink);text-transform:uppercase}
+.find input::placeholder{text-transform:none;font-weight:400;color:var(--mute)}
 .find input:focus{outline:3px solid var(--sign);outline-offset:1px}
-.live{background:var(--sign);color:var(--signink);padding-block:clamp(18px,3vw,28px)}
-.live h2,.past h2{font-size:20px;font-weight:800;margin:0 0 10px}
-.ev{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;align-items:baseline;padding:14px 0;border-top:1px solid var(--rule)}
-.live .ev{border-top-color:rgba(17,18,20,.25)}
-.ev:first-of-type{border-top:0}
-.ev a.name{font-weight:800;font-size:clamp(20px,2.6vw,26px);line-height:1.15;color:inherit;text-decoration:none}
-.ev a.name:hover,.ev a.name:focus-visible{text-decoration:underline;outline:none}
-.ev .code{font-weight:800;font-size:15px;white-space:nowrap;border:2px solid currentColor;border-radius:6px;padding:0 8px}
-.ev .meta{font-size:15px;color:var(--mute)}
-.live .ev .meta{color:rgba(17,18,20,.75)}
-.ev .links{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px 18px;font-size:15px;font-weight:600}
-.ev .links a{color:inherit}
-.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#c81e2a;margin-right:8px;vertical-align:1px}
-.past{padding-block:clamp(22px,4vw,40px)}
-.empty{color:var(--mute)}
-#up{padding-bottom:0}
+.x{position:absolute;right:2px;top:1px;width:44px;height:44px;border:0;background:none;color:var(--mute);font-size:22px;cursor:pointer;display:none}
+.x.on{display:block}
+.seg{display:flex;flex-wrap:wrap;border:2px solid var(--ink);border-radius:8px;overflow:hidden}
+.seg button{height:42px;padding:0 13px;border:0;border-left:1px solid var(--rule);background:var(--bg);color:var(--ink);font:600 15px Overpass,sans-serif;cursor:pointer}
+.seg button:first-child{border-left:0}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.seg button:focus-visible{outline:3px solid var(--sign);outline-offset:-3px}
+.sum{margin-top:10px;font-size:15px;display:none;gap:6px 16px;flex-wrap:wrap;align-items:baseline}
+.sum.on{display:flex}
+.sum b{font-weight:800}
+.tag{background:var(--sign);color:var(--signink);font-weight:800;padding:1px 8px;border-radius:4px;white-space:nowrap}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.chips button{height:34px;padding:0 10px;border:1px solid var(--rule);border-radius:6px;background:var(--panel);color:var(--ink);font:600 14px Overpass,sans-serif;cursor:pointer}
+.chips button:hover{border-color:var(--ink)}
+.hint{color:var(--mute);font-size:14px;margin:14px 0 4px}
+main{padding-bottom:48px}
+.sec{font-weight:800;font-size:20px;margin:28px 0 4px;display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}
+.sec span{font-weight:400;font-size:15px;color:var(--mute)}
+.brk{margin:10px 0;padding:10px 14px;background:var(--panel);border-radius:8px;color:var(--mute);font-size:15px}
+.m{display:grid;grid-template-columns:6.4em 7em minmax(0,1fr) minmax(0,1fr);gap:4px 14px;align-items:center;padding:10px 0;border-bottom:1px solid var(--rule)}
+.tm{font-weight:800;font-size:24px;line-height:1;white-space:nowrap;font-variant-numeric:tabular-nums}
+.tm small{font-size:13px;font-weight:600;margin-left:2px;color:var(--mute)}
+.id{line-height:1.2}
+.id b{font-weight:800;font-size:18px}
+.id div{font-size:14px;color:var(--mute);white-space:nowrap}
+.al{display:flex;gap:6px;padding:6px;border-radius:8px;align-items:center}
+.al.r{background:var(--redbg);box-shadow:inset 4px 0 var(--red)}
+.al.b{background:var(--bluebg);box-shadow:inset 4px 0 var(--blue)}
+.t{flex:1;text-align:center;font-weight:600;font-size:17px;padding:4px 2px;border-radius:5px;white-space:nowrap;cursor:pointer;color:var(--ink);background:none;border:0;font-family:inherit}
+.t:hover{text-decoration:underline}
+.t:focus-visible{outline:2px solid var(--ink)}
+.t.me{background:var(--sign);color:var(--signink);font-weight:800}
+.sc{flex:none;min-width:2.4em;text-align:right;font-weight:600;font-size:20px;font-variant-numeric:tabular-nums;padding-right:4px;color:var(--mute)}
+.al.win .sc{font-weight:800;color:var(--ink)}
+.r.win .sc{color:var(--red)}
+.b.win .sc{color:var(--blue)}
+.m.hide{display:none}
+.empty{padding:30px 0;color:var(--mute);display:none}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th{text-align:left;font-size:14px;color:var(--mute);font-weight:600;padding:8px 8px;border-bottom:2px solid var(--ink)}
+td{padding:10px 8px;border-bottom:1px solid var(--rule)}
+th.n,td.n{text-align:right;white-space:nowrap}
+td.rk{font-weight:800;font-size:20px;width:3em}
+td.tn{font-weight:800;white-space:nowrap}
+td.tn button{all:unset;cursor:pointer}
+td.tn button:hover{text-decoration:underline}
+td .nm{display:block;font-size:14px;color:var(--mute);font-weight:400}
+tr.me td{background:color-mix(in srgb,var(--sign) 35%,transparent)}
+.livep{margin:8px 0 0;font-size:13px;color:var(--mute);display:flex;align-items:center;gap:8px}
+.livep:empty{display:none}
+.livep i{width:8px;height:8px;border-radius:50%;background:#1f9d55;display:inline-block}
+.livep.stale i{background:var(--mute)}
+.al.flash{animation:flash 2.4s ease-out 1}
+@keyframes flash{0%,30%{box-shadow:inset 0 0 0 3px var(--sign)}100%{box-shadow:inset 0 0 0 0 transparent}}
+@media(prefers-reduced-motion:reduce){.al.flash{animation:none}}
+.seed{flex:none;font-size:13px;font-weight:800;color:var(--mute);padding:0 2px 0 6px}
+.t.tbd{cursor:default;color:var(--mute);text-decoration:none}
+.awards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:14px;margin-top:10px}
+.award{border:2px solid var(--ink);border-radius:12px;padding:14px 16px;background:var(--bg)}
+.award h3{margin:0 0 8px;font-size:18px;font-weight:800;line-height:1.2}
+.award .cat{font-size:13px;color:var(--mute);font-weight:600;margin-bottom:6px}
+.award .w{display:flex;gap:10px;align-items:baseline;padding:6px 0;border-top:1px solid var(--rule)}
+.award .w:first-of-type{border-top:0}
+.award .w button{all:unset;cursor:pointer;font-weight:800;font-size:20px;white-space:nowrap}
+.award .w button:hover{text-decoration:underline}
+.award .w span{font-size:14px;color:var(--mute)}
+.award .w span b{display:block;color:var(--ink);font-size:15px}
+.award.champ{border-color:var(--sign);box-shadow:inset 0 0 0 2px var(--sign)}
+.award.me{background:color-mix(in srgb,var(--sign) 22%,var(--bg))}
+.wonaw{background:var(--sign);color:var(--signink);font-weight:800;padding:1px 8px;border-radius:4px}
+.view{display:none}
+.view.on{display:block}
+.note{color:var(--mute);font-size:14px;margin:8px 0 0}
 footer{border-top:1px solid var(--rule);padding-block:20px;color:var(--mute);font-size:14px}
-@media(max-width:600px){.ev{grid-template-columns:minmax(0,1fr)}.ev .code{justify-self:start}}
+footer a{color:var(--ink)}
+@media(max-width:640px){
+.m{grid-template-columns:auto minmax(0,1fr);padding:12px 0}
+.al{grid-column:1/-1}
+.id{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+.id div{font-size:15px}
+.hd svg{width:50px;height:54px}
+.seg button{padding:0 10px;font-size:14px}
+.find{max-width:none;flex-basis:100%}
+td,th{padding:8px 4px}
+.hide-s{display:none}
+}
 </style>
 </head>
 <body>
 <header class="wrap">
-<h1>Event results</h1>
-<p class="sub">Match schedules, live scores, rankings and awards for robotics events. Pick your event, or go straight to <b>/&lt;event code&gt;</b>.</p>
-<div class="find"><input id="q" type="search" placeholder="Search events or codes" aria-label="Search events" autocomplete="off"></div>
+<div class="hd">
+
+<div>
+<h1 id="ttl">Match list</h1>
+<p class="sub" id="subl"></p>
+</div>
+</div>
 </header>
-<section class="live" id="live" hidden><div class="wrap"><h2><span class="dot"></span>Happening now</h2><div id="livel"></div></div></section>
-<section class="past" id="up" hidden><div class="wrap"><h2>Coming up</h2><div id="upl"></div></div></section>
-<section class="past"><div class="wrap"><h2 id="pasth">Past events</h2><div id="pastl"><p class="empty">Loading events…</p></div></div></section>
-<footer class="wrap">Results come from each event's Competition Control system and are published by the event partner.</footer>
+<div class="bar"><div class="wrap">
+<div class="ctl">
+<div class="seg" id="views" role="group" aria-label="View"><button data-v="matches">Matches</button><button data-v="rankings">Rankings</button><button data-v="solo">Solo</button><button data-v="awards" id="awtab" hidden>Awards</button></div>
+<div class="find"><input id="team" list="teamlist" placeholder="Find your team, e.g. 1575V" autocomplete="off" spellcheck="false" aria-label="Team number"><button class="x" id="clr" aria-label="Clear team">×</button></div>
+<datalist id="teamlist"></datalist>
+<div class="seg" id="fields" role="group" aria-label="Field"></div>
+</div>
+<div class="sum" id="sum"></div>
+<p class="livep" id="livep" aria-live="polite"></p>
+</div></div>
+<main class="wrap">
+<section class="view" id="v-matches">
+<div id="pick"><p class="hint">Tap a team to see only its matches:</p><div class="chips" id="chips"></div></div>
+<div id="elims"></div>
+<div id="list"></div>
+<p class="empty" id="empty">No matches for that team on this field.</p>
+</section>
+<section class="view" id="v-rankings">
+<h2 class="sec">Alliance rankings <span id="rk-note"></span></h2>
+<div class="scroll"><table><thead><tr><th>Rank</th><th>Team</th><th class="n">W-L-T</th><th class="n">Avg</th><th class="n hide-s">Played</th></tr></thead><tbody id="rk"></tbody></table></div>
+</section>
+<section class="view" id="v-solo">
+<h2 class="sec">Solo Match Champions standings</h2>
+<div class="scroll"><table><thead><tr><th>Rank</th><th>Team</th><th class="n">Driver</th><th class="n">Auto</th><th class="n hide-s">Attempts</th></tr></thead><tbody id="so"></tbody></table></div>
+<p class="note">Best driver-controlled and autonomous solo scores, in Competition Control's ranking order.</p>
+</section>
+<section class="view" id="v-awards">
+<h2 class="sec">Awards <span id="aw-note"></span></h2>
+<div class="awards" id="aw"></div>
+</section>
+</main>
+<footer class="wrap">Times are scheduled times and can drift as the day runs, so listen for queue calls. Scores appear once the head referee commits them. <span id="upd"></span> · <a id="annlink" href="#">Announcer view</a></footer>
 <script>
-{
-const ANN="https://announcer.blackmathnerd.app/";
-const $=id=>document.getElementById(id);
-const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const fmt=d=>{if(!d)return"";const p=String(d).split("-").map(Number);if(p.length<3)return d;return new Date(p[0],p[1]-1,p[2]).toLocaleDateString([],{weekday:"short",month:"short",day:"numeric",year:"numeric"})};
-let E=[];
-function row(e){const href=encodeURIComponent(e.slug)+"/";const code=e.code||"";
-return `<div class="ev"><a class="name" href="${href}">${esc(e.title||e.slug)}</a>${code?`<span class="code">${esc(code)}</span>`:"<span></span>"}
-<span class="meta">${esc([e.sub,fmt(e.date),e.status=="final"?"Final results":""].filter(Boolean).join(" · "))}</span>
-<span class="links"><a href="${href}">Matches and scores</a><a href="${href}#rankings">Rankings</a>${e.status=="final"?`<a href="${href}#awards">Awards</a>`:""}<a href="${esc(ANN+encodeURIComponent(code||e.slug))}">Announcer view</a></span></div>`}
-function paint(){const q=$("q").value.trim().toLowerCase();
-const f=E.filter(e=>!q||[e.title,e.sub,e.code,e.slug].some(v=>v&&String(v).toLowerCase().includes(q)));
-const t=new Date();const today=new Date(t.getFullYear(),t.getMonth(),t.getDate()).getTime();
-const day=e=>{const p=String(e.date||"").split("-").map(Number);return p.length==3?new Date(p[0],p[1]-1,p[2]).getTime():NaN};
-const live=f.filter(e=>e.status!="final"&&day(e)<=today&&day(e)>=today-86400000);
-const up=f.filter(e=>e.status!="final"&&day(e)>today).reverse();
-const past=f.filter(e=>!live.includes(e)&&!up.includes(e));
-$("live").hidden=!live.length;$("livel").innerHTML=live.map(row).join("");
-$("up").hidden=!up.length;$("upl").innerHTML=up.map(row).join("");
-$("pasth").textContent=live.length||past.length?"Past events":"Events";
-$("pastl").innerHTML=past.length?past.map(row).join(""):`<p class="empty">${q?"No events match that search.":"No past events yet."}</p>`}
-fetch("events.json",{cache:"no-store"}).then(r=>r.json()).then(list=>{
-E=(list||[]).slice().sort((a,b)=>String(b.date).localeCompare(String(a.date)));paint()
-}).catch(()=>{$("pastl").innerHTML=`<p class="empty">Couldn't load the event list. Reload to try again.</p>`});
-$("q").addEventListener("input",paint);
+(function () {
+var C = window.EV_CONFIG || {};
+var PUB = /(^|\.)blackmathnerd\.app$|\.pages\.dev$|\.github\.io$/.test(location.hostname);
+var APP = "results";
+var EV = window.EV = {
+  app: APP, ns: "",
+  data: C.data || (PUB ? "https://data.blackmathnerd.app/" : location.origin + "/"),
+  legacy: C.legacy != null ? C.legacy : (PUB ? "https://results.blackmathnerd.app/" : ""),
+  results: C.results || (PUB ? "https://results.blackmathnerd.app/" : location.origin + "/"),
+  announcer: C.announcer || (PUB ? "https://announcer.blackmathnerd.app/" : location.origin + "/announcer/"),
+  liveUrl: function () { return "live.json"; }
+};
+EV.base = APP == "announcer" ? EV.announcer : EV.results;
+var esc = EV.esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]; }); };
+var getJSON = function (u) { return fetch(u, {cache: "no-cache"}).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); }); };
+var keyOf = function (e) { return e.code || e.slug; };
+
+EV.list = function () {
+  var cloud = getJSON(EV.data + "events/index.json").then(function (l) { return {ok: true, l: l}; }, function () { return {ok: false, l: []}; });
+  var legacy = EV.legacy ? getJSON(EV.legacy + "events.json").then(function (l) { return {ok: true, l: l}; }, function () { return {ok: false, l: []}; }) : Promise.resolve({ok: false, l: []});
+  return Promise.all([cloud, legacy]).then(function (r) {
+    if (!r[0].ok && !r[1].ok) throw new Error("no registry");
+    var seen = {}, out = [];
+    (r[0].l || []).forEach(function (e) { e = Object.assign({source: "cloud", slug: e.code}, e); seen[String(e.code).toLowerCase()] = 1; out.push(e); });
+    (r[1].l || []).forEach(function (e) { if (!seen[String(e.code || "").toLowerCase()]) out.push(Object.assign({}, e, {source: "legacy"})); });
+    return out.filter(function (e) { return e.status != "hidden"; })
+      .sort(function (a, b) { return String(b.date || "").localeCompare(String(a.date || "")); });
+  });
+};
+
+EV.helpers = function (R) {
+  R.matches = String(R.raw || "").split("|").filter(Boolean).map(function (s) {
+    var a = s.split(","), t = a[1].replace(/[AP]M/, "").split(":").map(Number), pm = /PM$/.test(a[1]);
+    return {id: a[0], time: a[1].replace(/(AM|PM)/, " $1"), min: ((t[0] % 12) + (pm ? 12 : 0)) * 60 + t[1], f: +a[2], red: [a[3], a[4]], blue: [a[5], a[6]]};
+  });
+  R.esc = esc;
+  return R;
+};
+
+function fail(msg) {
+  var d = document.createElement("main");
+  d.style.cssText = "font:18px/1.5 Overpass,system-ui,sans-serif;padding:48px 20px;max-width:640px;margin:auto";
+  d.textContent = msg + " ";
+  var a = document.createElement("a"); a.href = EV.base; a.textContent = "All events"; d.appendChild(a);
+  document.body.replaceChildren(d);
 }
+
+function open(e) {
+  var code = keyOf(e);
+  EV.event = e; EV.ns = code + ":";
+  var done = function () {
+    var raw = location.pathname.split("/").filter(Boolean).pop();
+    if (raw !== code) history.replaceState(null, "", new URL(EV.base).pathname + encodeURIComponent(code) + location.hash);
+    var a = document.getElementById("annlink"); if (a) a.href = EV.announcer + encodeURIComponent(code);
+    var m = document.getElementById("mlink"); if (m) m.href = EV.results + encodeURIComponent(code);
+    window.__boot();
+  };
+  if (e.source == "cloud") {
+    var base = EV.data + "events/" + encodeURIComponent(code) + "/";
+    getJSON(base + "schedule.json").then(function (s) {
+      window.R1R = EV.helpers(s);
+      window.R1R.load = function (cb) { getJSON(base + "live/data.json").then(function (d) { cb(d || {}); }, function () { cb({}); }); };
+      EV.liveUrl = function () { return base + "live/fields.json"; };
+      done();
+    }, function () { fail("“" + (e.title || code) + "” is registered, but its schedule hasn't been published yet. Check back closer to the event."); });
+  } else {
+    var lb = EV.legacy + e.slug + "/";
+    var s = document.createElement("script");
+    s.src = lb + "schedule.js";
+    s.onload = function () {
+      window.R1R.load = function (cb) {
+        fetch(lb + "data.json?t=" + Date.now(), {cache: "no-store"}).then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (d) { cb(d || {}); }, function () { cb({}); });
+      };
+      EV.liveUrl = function () { return lb + "live.json?t=" + Date.now(); };
+      done();
+    };
+    s.onerror = function () { fail("Couldn't load this event's schedule."); };
+    document.head.appendChild(s);
+  }
+}
+
+function showList() {
+  var st = document.createElement("style");
+  st.textContent = ".evl{font:17px/1.5 Overpass,system-ui,sans-serif;color:var(--ink);background:var(--bg);min-height:100vh}\n.evl-w{max-width:960px;margin:0 auto;padding-left:max(16px,4vw);padding-right:max(16px,4vw)}\n.evl header{padding-top:clamp(28px,5vw,56px);padding-bottom:18px;position:static;border:0;background:none}\n.evl h1{font-weight:800;font-size:clamp(34px,6vw,52px);line-height:1.05;letter-spacing:-.02em;margin:0}\n.evl .evl-sub{color:var(--mute);margin:6px 0 0;font-size:17px}\n.evl #evl-q{margin-top:18px;width:100%;max-width:420px;height:48px;font:600 17px Overpass,sans-serif;padding:0 14px;border:2px solid var(--ink);border-radius:8px;background:var(--bg);color:var(--ink)}\n.evl #evl-q:focus{outline:3px solid #ffcc00;outline-offset:1px}\n.evl-live{background:#ffcc00;color:#111214;padding-block:clamp(18px,3vw,28px)}\n.evl h2{font-size:20px;font-weight:800;margin:0 0 10px;border:0;padding:0}\n.evl-ev{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;align-items:baseline;padding:14px 0;border-top:1px solid var(--rule)}\n.evl-live .evl-ev{border-top-color:rgba(17,18,20,.25)}\n.evl-ev:first-of-type{border-top:0}\n.evl a.evl-name{font-weight:800;font-size:clamp(20px,2.6vw,26px);line-height:1.15;color:inherit;text-decoration:none}\n.evl a.evl-name:hover,.evl a.evl-name:focus-visible{text-decoration:underline;outline:none}\n.evl-code{font-weight:800;font-size:15px;white-space:nowrap;border:2px solid currentColor;border-radius:6px;padding:0 8px}\n.evl-meta{font-size:15px;color:var(--mute)}\n.evl-live .evl-meta{color:rgba(17,18,20,.75)}\n.evl-links{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px 18px;font-size:15px;font-weight:600}\n.evl-links a{color:inherit}\n.evl-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#c81e2a;margin-right:8px;vertical-align:1px}\n.evl-sec{padding-block:clamp(22px,4vw,40px)}\n#evl-up{padding-bottom:0}\n.evl-empty{color:var(--mute)}\n.evl footer{border-top:1px solid var(--rule);padding-block:20px;color:var(--mute);font-size:14px}\n@media(max-width:600px){.evl-ev{grid-template-columns:minmax(0,1fr)}.evl-code{justify-self:start}}";
+  document.head.appendChild(st);
+  var ann = APP == "announcer";
+  document.title = ann ? "Event Announcer" : "Event Results";
+  var m = document.createElement("div"); m.className = "evl";
+  m.innerHTML = '<header class="evl-w"><h1>' + (ann ? "Event announcer" : "Event results") + '</h1><p class="evl-sub">' +
+    (ann ? "Pick an event to call matches from, or go straight to <b>/&lt;event code&gt;</b>."
+         : "Match schedules, live scores, rankings and awards for RECF events. Pick your event, or go straight to <b>/&lt;event code&gt;</b>.") +
+    '</p><input id="evl-q" type="search" placeholder="Search events or codes" aria-label="Search events" autocomplete="off"></header>' +
+    '<section class="evl-live" id="evl-live" hidden><div class="evl-w"><h2><span class="evl-dot"></span>Happening now</h2><div id="evl-livel"></div></div></section>' +
+    '<section class="evl-sec" id="evl-up" hidden><div class="evl-w"><h2>Coming up</h2><div id="evl-upl"></div></div></section>' +
+    '<section class="evl-sec"><div class="evl-w"><h2 id="evl-pasth">Past events</h2><div id="evl-pastl"><p class="evl-empty">Loading events…</p></div></div></section>' +
+    '<footer class="evl-w">Results come from each event\'s Competition Control system and are published by the event partner.</footer>';
+  document.body.replaceChildren(m);
+  var $ = function (id) { return document.getElementById(id); };
+  var fmt = function (d) { var p = String(d || "").split("-").map(Number); return p.length < 3 ? (d || "") : new Date(p[0], p[1] - 1, p[2]).toLocaleDateString([], {weekday: "short", month: "short", day: "numeric", year: "numeric"}); };
+  var day = function (e) { var p = String(e.date || "").split("-").map(Number); return p.length == 3 ? new Date(p[0], p[1] - 1, p[2]).getTime() : NaN; };
+  var E = [];
+  function row(e) {
+    var k = encodeURIComponent(keyOf(e)), r = EV.results + k, a = EV.announcer + k, fin = e.status == "final";
+    var links = ann ? '<a href="' + a + '">Announce</a><a href="' + r + '">Match list</a>'
+      : '<a href="' + r + '">Matches and scores</a><a href="' + r + '#rankings">Rankings</a>' + (fin ? '<a href="' + r + '#awards">Awards</a>' : "") + '<a href="' + a + '">Announcer view</a>';
+    return '<div class="evl-ev"><a class="evl-name" href="' + (ann ? a : r) + '">' + esc(e.title || keyOf(e)) + '</a>' +
+      (e.code ? '<span class="evl-code">' + esc(e.code) + "</span>" : "<span></span>") +
+      '<span class="evl-meta">' + esc([e.sub, fmt(e.date), fin ? "Final results" : ""].filter(Boolean).join(" · ")) + "</span>" +
+      '<span class="evl-links">' + links + "</span></div>";
+  }
+  function paint() {
+    var q = $("evl-q").value.trim().toLowerCase();
+    var f = E.filter(function (e) { return !q || [e.title, e.sub, e.code, e.slug].some(function (v) { return v && String(v).toLowerCase().indexOf(q) >= 0; }); });
+    var t = new Date(), today = new Date(t.getFullYear(), t.getMonth(), t.getDate()).getTime();
+    var live = f.filter(function (e) { return e.status != "final" && day(e) <= today && day(e) >= today - 86400000; });
+    var up = f.filter(function (e) { return e.status != "final" && day(e) > today; }).reverse();
+    var past = f.filter(function (e) { return live.indexOf(e) < 0 && up.indexOf(e) < 0; });
+    $("evl-live").hidden = !live.length; $("evl-livel").innerHTML = live.map(row).join("");
+    $("evl-up").hidden = !up.length; $("evl-upl").innerHTML = up.map(row).join("");
+    $("evl-pasth").textContent = live.length || up.length ? "Past events" : "Events";
+    $("evl-pastl").innerHTML = past.length ? past.map(row).join("") : '<p class="evl-empty">' + (q ? "No events match that search." : "No past events yet.") + "</p>";
+  }
+  $("evl-q").addEventListener("input", paint);
+  EV.list().then(function (l) { E = l; paint(); }, function () { $("evl-pastl").innerHTML = '<p class="evl-empty">Couldn\'t load the event list. Reload to try again.</p>'; });
+}
+
+var segs = location.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+if (segs[0] == "announcer" && !PUB) segs.shift();
+var key = (segs[0] || "").toLowerCase();
+function start() {
+  if (!key || key == "index.html") { showList(); return; }
+  EV.list().then(function (l) {
+    var e = l.find(function (x) { return [x.code, x.id, x.c2id, x.slug].some(function (v) { return v && String(v).toLowerCase() === key; }); });
+    if (e) open(e); else fail("No event found for “" + segs[0] + "”.");
+  }, function () { fail("Couldn't load the event list. Check the connection and reload."); });
+}
+if (document.readyState == "loading") document.addEventListener("DOMContentLoaded", start); else start();
+})();
+</script>
+<script>
+window.__boot=function(){
+const R=window.R1R,FIELDS=R.fields,M=R.matches,esc=R.esc;
+const TEAMS=[...new Set(M.flatMap(m=>[...m.red,...m.blue]))].sort((x,y)=>parseInt(x)-parseInt(y)||x.localeCompare(y));
+const $=id=>document.getElementById(id);
+let team="",field=-1,view="matches",D={};const PREV={};
+try{field=+(localStorage.getItem(EV.ns+"r1r-field")??-1)}catch(e){}
+const clock=t=>{const[a,p]=t.split(" ");return `${a}<small>${p}</small>`};
+const tbtn=t=>`<button class="t" data-t="${esc(t)}">${esc(t)}</button>`;
+const row=m=>`<div class="m" data-i="${esc(m.id)}"><div class="tm">${clock(m.time)}</div><div class="id"><b>${esc(m.id)}</b><div>${esc(FIELDS[m.f])}</div></div><div class="al r" aria-label="Red alliance">${m.red.map(tbtn).join("")}<span class="sc"></span></div><div class="al b" aria-label="Blue alliance">${m.blue.map(tbtn).join("")}<span class="sc"></span></div></div>`;
+const P=M.filter(m=>m.id[0]=="P"),Q=M.filter(m=>m.id[0]=="Q");
+const lunchAt=Q.findIndex((m,i)=>i>0&&m.min-Q[i-1].min>=30);
+const E=R.event||{},O=M.filter(m=>!/^[PQ]\d/.test(m.id));
+document.title=(E.title||"Event")+" Matches";
+$("ttl").textContent=(E.title||"Event")+" match list";
+$("subl").textContent=[E.sub,E.date,`${P.length} practice and ${Q.length} qualification matches on ${FIELDS.length} field${FIELDS.length==1?"":"s"}`].filter(Boolean).join(" · ");
+const span=a=>a.length?` · ${a[0].time.replace(/ (AM|PM)$/,a[0].time.slice(-2)==a[a.length-1].time.slice(-2)?"":" $1")} to ${a[a.length-1].time}`:"";
+const sec=(n,a)=>a.length?`<h2 class="sec">${n} <span>${a.length} match${a.length==1?"":"es"}${span(a)}</span></h2>`:"";
+$("list").innerHTML=sec("Practice",P)+P.map(row).join("")+sec("Qualifications",Q)+
+(lunchAt>0?Q.slice(0,lunchAt).map(row).join("")+`<div class="brk" id="lunch">Break · qualifications resume at ${esc(Q[lunchAt].time)} with ${esc(Q[lunchAt].id)}</div>`+Q.slice(lunchAt).map(row).join(""):Q.map(row).join("")+`<div id="lunch"></div>`)+
+sec("Other matches",O)+O.map(row).join("");
+$("teamlist").innerHTML=TEAMS.map(t=>`<option value="${esc(t)}">`).join("");
+$("chips").innerHTML=TEAMS.map(t=>`<button data-t="${esc(t)}">${esc(t)}</button>`).join("");
+$("fields").innerHTML=[["All fields",-1],...FIELDS.map((f,i)=>[f,i])].map(([n,i])=>`<button data-f="${i}" aria-pressed="false">${esc(n)}</button>`).join("");
+const rows=[...document.querySelectorAll(".m")];
+const byId=Object.fromEntries(M.map(m=>[m.id,m]));
+const sc=id=>(D.scores||{})[id];
+const nm=t=>(D.teams||{})[t]?.name||"";
+const rec=t=>(D.alliance||[]).find(x=>x.team==t);
+function paintScores(){
+rows.forEach(el=>{const s=sc(el.dataset.i);const [r,b]=el.querySelectorAll(".al");
+const was=PREV[el.dataset.i],key=s?s.r+"-"+s.b:"";if(PREV.ready&&key&&was!==key){r.classList.remove("flash");b.classList.remove("flash");void r.offsetWidth;r.classList.add("flash");b.classList.add("flash")}PREV[el.dataset.i]=key;
+r.querySelector(".sc").textContent=s?s.r:"";b.querySelector(".sc").textContent=s?s.b:"";
+r.classList.toggle("win",!!s&&s.r>s.b);b.classList.toggle("win",!!s&&s.b>s.r)});
+const u=D.updated?new Date(D.updated):null;
+$("upd").textContent=u?`Scores updated ${u.toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})}.`:"";
+PREV.ready=true;paintLive();
+const tr=(cls,cells)=>`<tr class="${cls}">${cells}</tr>`;
+const tcell=t=>`<td class="tn"><button data-t="${esc(t)}">${esc(t)}</button><span class="nm">${esc(nm(t))}</span></td>`;
+const A=D.alliance||[];
+$("rk").innerHTML=A.length?A.map(x=>tr(x.team==team?"me":"",`<td class="rk">${esc(x.rank)}</td>${tcell(x.team)}<td class="n">${esc(x.w)}-${esc(x.l)}-${esc(x.t)}</td><td class="n">${esc(x.avg)}</td><td class="n hide-s">${esc(x.n)}</td>`)).join(""):`<tr><td colspan="5">Rankings appear after the first qualification scores are committed.</td></tr>`;
+$("rk-note").textContent=A.some(x=>x.n>0)?"":"· no qualification matches scored yet";
+const S=D.solo||[];
+$("so").innerHTML=S.length?S.map(x=>tr(x.team==team?"me":"",`<td class="rk">${esc(x.rank)}</td>${tcell(x.team)}<td class="n">${esc(x.drv)}</td><td class="n">${esc(x.auto)}</td><td class="n hide-s">${esc(x.tries)}</td>`)).join(""):`<tr><td colspan="5">Solo standings appear once solo matches are run.</td></tr>`;
+}
+const RL={R32:"Round of 32",R16:"Round of 16",QF:"Quarterfinals",SF:"Semifinals",F:"Finals"};
+function elimList(){return (D.elims||[]).map(e=>({id:e.id,time:"",f:Math.max(0,FIELDS.indexOf(e.field)),red:e.red||[],blue:e.blue||[],round:e.round,rs:e.rs,bs:e.bs}))}
+function erow(m){const s=sc(m.id);const side=(ts,seed,cls,v,win)=>`<div class="al ${cls}${win?" win":""}">${seed?`<span class="seed">#${esc(seed)}</span>`:""}${ts.length?ts.map(tbtn).join(""):`<span class="t tbd">TBD</span>`}<span class="sc">${s?esc(v):""}</span></div>`;
+return `<div class="m" data-e="${esc(m.id)}"><div class="tm">${esc(m.round||"")}</div><div class="id"><b>${esc(m.id)}</b><div>${esc(FIELDS[m.f]||"")}</div></div>${side(m.red,m.rs,"r",s&&s.r,s&&s.r>s.b)}${side(m.blue,m.bs,"b",s&&s.b,s&&s.b>s.r)}</div>`}
+function render(){
+let shown=0;
+rows.forEach(el=>{const m=byId[el.dataset.i];const all=[...m.red,...m.blue];
+const vis=(!team||all.includes(team))&&(field<0||m.f==field);
+el.classList.toggle("hide",!vis);if(vis)shown++;
+el.querySelectorAll(".t").forEach(b=>b.classList.toggle("me",b.dataset.t==team))});
+$("lunch").style.display=team?"none":"";
+const E=elimList().filter(m=>(!team||[...m.red,...m.blue].includes(team))&&(field<0||m.f==field));
+shown+=E.length;
+$("elims").innerHTML=E.length?`<h2 class="sec">Eliminations <span>${E.length} match${E.length==1?"":"es"}</span></h2>`+E.map(erow).join(""):"";
+$("empty").style.display=shown?"none":"block";
+document.querySelectorAll("#elims .t").forEach(b=>b.classList.toggle("me",!!team&&b.dataset.t==team));
+$("pick").style.display=team?"none":"";
+$("clr").classList.toggle("on",!!team);
+$("fields").style.display=view=="matches"?"":"none";
+document.querySelectorAll("#fields button").forEach(b=>b.setAttribute("aria-pressed",+b.dataset.f==field));
+document.querySelectorAll("#views button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.v==view));
+document.querySelectorAll(".view").forEach(v=>v.classList.toggle("on",v.id=="v-"+view));
+const s=$("sum");
+if(team){
+const mine=M.concat(elimList()).filter(m=>[...m.red,...m.blue].includes(team));
+const q=mine.filter(m=>m.id[0]=="Q");
+const r=rec(team);
+const left=mine.find(m=>!sc(m.id));
+s.innerHTML=`<span class="tag">${esc(team)}</span>`+(nm(team)?`<span><b>${esc(nm(team))}</b></span>`:"")+
+(r&&r.n>0?`<span>Rank <b>${esc(r.rank)}</b> · ${esc(r.w)}-${esc(r.l)}-${esc(r.t)}</span>`:`<span><b>${q.length}</b> qualification matches</span>`)+
+(D.awards||[]).filter(w=>w.teams.includes(team)).map(w=>`<span class="wonaw">${esc(w.name)}</span>`).join("")+
+(D.final?"":left?`<span>Next unscored: <b>${esc(left.id)}</b>${left.time?` at ${esc(left.time)}`:""}, ${esc(FIELDS[left.f]||"")}, ${left.red.includes(team)?"red":"blue"}</span>`:`<span>All matches scored</span>`);
+s.classList.add("on")}else s.classList.remove("on");
+paintScores();paintAwards();
+}
+function setHash(){const h=view!="matches"?view:team;const want=h?"#"+h:"";if(location.hash!=want)history.replaceState(null,"",want||location.pathname+location.search)}
+function setTeam(t,scroll){
+t=(t||"").toUpperCase().trim();
+team=TEAMS.includes(t)?t:"";
+if(team)$("team").value=team;
+render();setHash();
+if(scroll&&team&&view=="matches"){const n=rows.find(el=>!el.classList.contains("hide")&&!sc(el.dataset.i))||rows.find(el=>!el.classList.contains("hide"));n&&n.scrollIntoView({block:"start"})}
+}
+function fromHash(){const h=decodeURIComponent(location.hash.slice(1));if(["rankings","solo","matches","awards"].includes(h)){view=h;render()}else{view="matches";setTeam(h)}}
+$("team").addEventListener("input",e=>{const v=e.target.value.toUpperCase().trim();if(TEAMS.includes(v)){setTeam(v,true)}else if(team){team="";render();setHash()}});
+$("team").addEventListener("keydown",e=>{if(e.key=="Enter"){const v=e.target.value.toUpperCase().trim();const hit=TEAMS.find(t=>t==v)||TEAMS.find(t=>t.startsWith(v));if(hit){e.target.value=hit;setTeam(hit,true);e.target.blur()}}});
+$("clr").addEventListener("click",()=>{$("team").value="";setTeam("");$("team").focus()});
+document.addEventListener("click",e=>{
+const b=e.target.closest("[data-t]");if(b){$("team").value=b.dataset.t;if(view!="matches")view="matches";setTeam(b.dataset.t,true);return}
+const f=e.target.closest("[data-f]");if(f){field=+f.dataset.f;try{localStorage.setItem(EV.ns+"r1r-field",field)}catch(x){}render();return}
+const v=e.target.closest("[data-v]");if(v){view=v.dataset.v;render();setHash()}});
+window.addEventListener("hashchange",fromHash);
+fromHash();
+let checked=null;
+function paintLive(){const u=D.updated?new Date(D.updated):null;const lp=$("livep");if(!u){lp.textContent="";return}
+const t=x=>x.toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});
+const stale=checked&&Date.now()-checked>5*60000;lp.classList.toggle("stale",!!stale);
+lp.innerHTML=D.final?`<i></i>Final results · published ${esc(t(u))}`:`<i></i>${stale?"Offline? Last checked "+esc(t(new Date(checked))):"Live"} · scores updated ${esc(t(u))} · refreshes every minute`}
+function paintAwards(){const A=D.awards||[];$("awtab").hidden=!A.length;
+$("aw").innerHTML=A.length?A.map(w=>`<div class="award${/champion/i.test(w.name)?" champ":""}${team&&w.teams.includes(team)?" me":""}"><div class="cat">${esc(w.category)}</div><h3>${esc(w.name)}</h3>${w.teams.map(t=>{const k=(D.teams||{})[t]||{};return `<div class="w"><button data-t="${esc(t)}">${esc(t)}</button><span><b>${esc(k.name||"")}</b>${esc([k.org,k.city].filter(Boolean).join(" · "))}</span></div>`}).join("")}</div>`).join(""):`<p class="note">Awards appear here after the ceremony.</p>`;
+$("aw-note").textContent=D.final?"· final":"";}
+const pull=()=>R.load(d=>{if(d&&d.updated){D=d;checked=Date.now()}render()});
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState=="visible")pull()});
+setInterval(paintLive,30000);
+pull();
+setInterval(pull,60000);
+};
 </script>
 </body>
 </html>
