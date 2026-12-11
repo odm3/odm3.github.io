@@ -105,3 +105,18 @@ pub fn timer_state(t: &Value) -> &'static str {
     }
     "running"
 }
+
+#[cfg(test)]
+mod tests {
+    use super::timer_state;
+    use serde_json::json;
+
+    #[test]
+    fn timer_states() {
+        assert_eq!(timer_state(&json!({})), "empty");
+        assert_eq!(timer_state(&json!({"matchId": "1", "index": 0, "currentComponent": {"type": "Wait"}})), "waiting");
+        assert_eq!(timer_state(&json!({"matchId": 1, "index": 3, "currentComponent": {"type": "Wait"}})), "paused");
+        assert_eq!(timer_state(&json!({"matchId": "1", "index": 2, "currentComponent": {"type": "Timer"}})), "running");
+        assert_eq!(timer_state(&json!({"matchId": "1", "isComplete": true})), "done");
+    }
+}
