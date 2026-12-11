@@ -316,3 +316,12 @@ test("the C2 event GUID is never published", async () => {
   await call(e, "PUT", "/v1/events/ACH20269967/schedule", { token: key, body: { ...SCHEDULE, event: { ...SCHEDULE.event, c2id: "af2590e1-6f75-42d9-9571-1e1a2822e605" } } });
   assert.ok(!JSON.stringify([...e.DATA.objects.values()]).includes("af2590e1"));
 });
+
+test("a machine left waiting from before C2 proof was turned on is approved automatically", async () => {
+  const e = env();
+  const { token } = await registerMachine(e);
+  e.CLAIMS = "on";
+  const me = await call(e, "GET", "/v1/whoami", { token });
+  assert.equal(me.body.pending, undefined);
+  assert.equal(me.body.name, "Oscar MacBook");
+});

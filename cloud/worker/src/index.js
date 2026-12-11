@@ -101,6 +101,13 @@ async function principal(request, env) {
     const rec = await getJson(env, `devices/${h}.json`);
     if (!rec) {
       const pend = await getJson(env, `devices/pending/${h}.json`);
+      if (pend && claimsOn(env)) {
+        // registered before C2 proof was turned on: no admin approval needed any more
+        const ok = { id: h.slice(0, 10), name: pend.name, approvedAt: new Date().toISOString(), auto: true, revoked: false };
+        await put(env, `devices/${h}.json`, ok, "no-store");
+        await env.DATA.delete(`devices/pending/${h}.json`);
+        return { ...ok, kind: "device", hash: h };
+      }
       throw new HttpError(pend ? 403 : 401, pend ? "This machine is waiting for approval." : "Unknown machine.");
     }
     if (rec.revoked) throw new HttpError(401, "This machine was removed. Register it again to publish.");
