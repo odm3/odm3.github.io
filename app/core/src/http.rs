@@ -48,8 +48,22 @@ pub fn send(
     token: Option<&str>,
     body: Option<&Value>,
 ) -> HttpResult<Value> {
+    send_h(http, method, url, token, body, &[])
+}
+
+pub fn send_h(
+    http: &reqwest::blocking::Client,
+    method: &str,
+    url: &str,
+    token: Option<&str>,
+    body: Option<&Value>,
+    headers: &[(&str, &str)],
+) -> HttpResult<Value> {
     let m = reqwest::Method::from_bytes(method.as_bytes()).unwrap_or(reqwest::Method::GET);
     let mut rq = http.request(m, url).header("Accept", "application/json");
+    for (k, v) in headers.iter().filter(|(_, v)| !v.is_empty()) {
+        rq = rq.header(*k, *v);
+    }
     if let Some(t) = token.filter(|t| !t.is_empty()) {
         rq = rq.bearer_auth(t);
     }

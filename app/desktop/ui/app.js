@@ -2,6 +2,7 @@
   var invoke = window.__TAURI__ ? window.__TAURI__.core.invoke : function () { return Promise.reject(new Error("not in the app")); };
   var $ = function (id) { return document.getElementById(id); };
   var S = {};
+  var armed = false, armTimer = 0;
   if (/Mac/.test(navigator.userAgent)) {
     $("autostartLabel").textContent = "Start at login";
     $("closeHint").textContent = "Closing this window keeps it running in the menu bar.";
@@ -46,10 +47,18 @@
     if (document.activeElement != $("c2Url")) $("c2Url").value = st.c2_url.replace(/^http:\/\//, "").replace(/:53243$/, "");
 
     var hasEv = !!st.event_code;
-    if (hasEv) state($("evState"), st.is_final ? "good" : "good", (st.event_title || st.event_code) + (st.is_final ? " · final results published" : ""));
+    if (hasEv && st.claim_blocked) state($("evState"), "bad", st.event_note);
+    else if (hasEv) state($("evState"), "good", (st.event_title || st.event_code) + (st.is_final ? " · final results published" : ""));
     else if (st.event_note) state($("evState"), "bad", (st.event_title ? st.event_title + ": " : "") + st.event_note);
     else state($("evState"), "wait", "Waiting for C2…");
     $("evInfo").hidden = !hasEv; $("evLinks").hidden = !hasEv;
+    $("evActions").hidden = !hasEv || st.site != "ok" || st.claim_blocked;
+    $("relShow").hidden = !st.release_code || st.claim_blocked; $("relCode").textContent = st.release_code;
+    $("relAsk").hidden = !st.claim_blocked;
+    if (!armed) $("awards").textContent = st.awards_requested ? "Publishing awards…" : "Publish awards";
+    $("awards").disabled = st.awards_requested;
+    $("republish").textContent = st.republish_requested ? "Republishing…" : "Republish schedule";
+    $("republish").disabled = st.republish_requested;
     $("evCode").textContent = st.event_code;
     $("evSched").textContent = st.schedule == "published" ? "Published" : st.schedule == "waiting" ? "Waiting for C2's schedule (publishes automatically)" : "…";
     $("evScored").textContent = st.scored;
@@ -84,5 +93,16 @@
   $("checkNow").addEventListener("click", function () { invoke("check_now").then(poll); });
   $("saveC2").addEventListener("click", function () { invoke("set_c2_url", {url: $("c2Url").value}).then(poll); });
   $("c2Url").addEventListener("keydown", function (e) { if (e.key == "Enter") $("saveC2").click(); });
+  $("awards").addEventListener("click", function () {
+    if (!armed) {  // two taps, so awards can't go out by accident
+      armed = true; $("awards").textContent = "Tap again to publish awards now"; $("awards").className = "go";
+      clearTimeout(armTimer); armTimer = setTimeout(function () { armed = false; $("awards").className = ""; poll(); }, 6000);
+      return;
+    }
+    armed = false; $("awards").className = ""; clearTimeout(armTimer);
+    invoke("publish_awards").then(poll);
+  });
+  $("republish").addEventListener("click", function () { invoke("republish_schedule").then(poll); });
+  $("saveRel").addEventListener("click", function () { invoke("set_release_code", {code: $("relInput").value}).then(poll); });
   $("saveOverride").addEventListener("click", function () { invoke("set_event_override", {code: $("override").value}).then(poll); });
 })();

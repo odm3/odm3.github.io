@@ -3,8 +3,8 @@
 //! once and retried; nothing here ever stops the app.
 
 use crate::c2::{self, Poll, C2};
-use crate::cloud::{Cloud, DEFAULT_API};
-use crate::http::{s, HttpError};
+use crate::cloud::{claim_for, Cloud, DEFAULT_API};
+use crate::http::{id_str, s, HttpError};
 use crate::payload::{self, LiveRef, NoSchedule, ScoreCache};
 use chrono::{SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
@@ -33,6 +33,9 @@ pub struct Config {
     pub interval_secs: u64,
     /// Publish C2's event under this code when it isn't linked to RECF (test events).
     pub event_code_override: String,
+    /// Release codes this computer holds, by event code. Issued when it claimed the event, or typed in to
+    /// take an event back after C2 was rebuilt (C2 proof mode).
+    pub release_codes: HashMap<String, String>,
 }
 
 #[derive(Serialize, Clone, Default)]
@@ -57,6 +60,12 @@ pub struct Status {
     pub admin_url: String,
     pub results_url: String,
     pub announcer_url: String,
+    /// The current event's release code, if this computer holds it.
+    pub release_code: String,
+    /// The site says another C2 owns this event (C2 proof mode).
+    pub claim_blocked: bool,
+    pub awards_requested: bool,
+    pub republish_requested: bool,
     pub log: Vec<String>,
 }
 
@@ -72,6 +81,10 @@ pub struct Shared {
     current: Mutex<Option<String>>,
     live: Mutex<LiveRef>,
     said: Mutex<HashMap<String, Instant>>,
+    /// C2 proof for the current event (hash of its code and C2 event GUID).
+    claim: Mutex<String>,
+    want_final: Mutex<bool>,
+    want_republish: Mutex<bool>,
 }
 
 impl Shared {
@@ -117,6 +130,42 @@ impl Shared {
             c.device_token.clear();
             c.registration_code.clear();
         });
+        self.check_now();
+    }
+
+    /// After the awards ceremony: publish award winners and mark results final on the next check.
+    pub fn publish_awards(&self) {
+        *self.want_final.lock().unwrap() = true;
+        self.set(|st| st.awards_requested = true);
+        self.log("Publishing awards requested on this computer.");
+        self.check_now();
+    }
+
+    /// Publish C2's current schedule again (it otherwise publishes once and then stays as it is).
+    pub fn republish_schedule(&self) {
+        *self.want_republish.lock().unwrap() = true;
+        self.set(|st| st.republish_requested = true);
+        self.log("Schedule republish requested on this computer.");
+        self.check_now();
+    }
+
+    /// The release code for the current event, to take it back after C2 was rebuilt.
+    pub fn set_release_code(&self, code: &str) {
+        let rc: String = code.trim().to_uppercase();
+        let Some(ev) = self.current.lock().unwrap().clone().or_else(|| {
+            let c = self.status().event_code;
+            (!c.is_empty()).then_some(c)
+        }) else {
+            return;
+        };
+        self.update_cfg(|c| {
+            if rc.is_empty() {
+                c.release_codes.remove(&ev);
+            } else {
+                c.release_codes.insert(ev.clone(), rc.clone());
+            }
+        });
+        self.set(|st| st.release_code = rc.clone());
         self.check_now();
     }
 
@@ -278,6 +327,9 @@ pub fn start(dir: PathBuf, notify: Notifier) -> Arc<Shared> {
         current: Mutex::new(None),
         live: Mutex::new(LiveRef::default()),
         said: Mutex::new(HashMap::new()),
+        claim: Mutex::new(String::new()),
+        want_final: Mutex::new(false),
+        want_republish: Mutex::new(false),
     });
     sh.log(concat!("Event results publisher ", env!("CARGO_PKG_VERSION"), " started."));
     let a = sh.clone();
@@ -320,7 +372,25 @@ impl Runner {
 
     fn cloud(&self) -> Cloud {
         let c = self.sh.config();
-        Cloud::new(&c.api, &c.device_token)
+        let mut cl = Cloud::new(&c.api, &c.device_token);
+        cl.claim = self.sh.claim.lock().unwrap().clone();
+        cl.release = c.release_codes.get(&self.code).cloned().unwrap_or_default();
+        cl
+    }
+
+    /// The site hands out an event's release code once, when this computer claims (or re-claims) it.
+    fn take_release(&mut self, v: &Value) {
+        let rc = s(v, "releaseCode").to_string();
+        if rc.is_empty() {
+            return;
+        }
+        let code = self.code.clone();
+        self.sh.update_cfg(|c| {
+            c.release_codes.insert(code.clone(), rc.clone());
+        });
+        self.sh.set(|st| st.release_code = rc.clone());
+        let how = if v["reclaimed"].as_bool() == Some(true) { "took back" } else { "claimed" };
+        self.sh.log(&format!("This C2 {how} {code} on the results site. Release code: {rc} (keep it; it's needed only if C2 is rebuilt)."));
     }
 
     fn c2(&self) -> C2 {
@@ -366,8 +436,12 @@ impl Runner {
                         st.site = "waiting_approval".into();
                         st.approval_code = r.code.clone();
                     });
-                    self.sh.log(&format!("Approve this computer on the admin page with code {}.", r.code));
-                    (self.sh.notify)("Approve this computer", &format!("Code {} on the results admin page.", r.code));
+                    if r.code.is_empty() {
+                        self.sh.log("Registered with the results site.");
+                    } else {
+                        self.sh.log(&format!("Approve this computer on the admin page with code {}.", r.code));
+                        (self.sh.notify)("Approve this computer", &format!("Code {} on the results admin page.", r.code));
+                    }
                 }
                 Err(e) => {
                     self.sh.set(|st| st.site = "offline".into());
@@ -500,14 +574,20 @@ impl Runner {
         }
         let cloud = self.cloud();
         let status = match cloud.status(&self.code) {
-            Ok(v) => Some(v),
+            Ok(v) => {
+                self.take_release(&v);
+                self.sh.set(|st| st.claim_blocked = false);
+                Some(v)
+            }
             Err(HttpError::Net(_)) => None,
             Err(e) => return self.cloud_error(e),
         };
+        let cloud = self.cloud(); // picks up a release code just issued
         if let Err(e) = self.auto_schedule(&c2, &cloud, status.as_ref()) {
             return self.handle(e);
         }
-        let final_req = status.as_ref().is_some_and(|v| v["publishFinal"].as_bool() == Some(true));
+        let local_final = *self.sh.want_final.lock().unwrap();
+        let final_req = local_final || status.as_ref().is_some_and(|v| v["publishFinal"].as_bool() == Some(true));
         let is_final = status.as_ref().is_some_and(|v| s(v, "status") == "final");
         self.sh.set(|st| {
             st.is_final = is_final;
@@ -524,7 +604,8 @@ impl Runner {
         }
         self.sh.clear_said(&["final"]);
         if final_req {
-            self.sh.log(&format!("Admin asked for awards: publishing final results for {}.", self.code));
+            let who = if local_final { "This computer" } else { "The site admin" };
+            self.sh.log(&format!("{who} asked for awards: publishing final results for {}.", self.code));
         }
         let built = {
             let mut live = self.sh.live.lock().unwrap().clone();
@@ -569,7 +650,12 @@ impl Runner {
             return Ok(None);
         }
         self.sh.clear_said(&["nosku"]);
-        self.sh.set(|st| st.event_note.clear());
+        *self.sh.claim.lock().unwrap() = claim_for(&sku, &id_str(&ev["id"]));
+        self.sh.set(|st| {
+            if !st.claim_blocked {
+                st.event_note.clear();
+            }
+        });
         Ok(Some(sku))
     }
 
@@ -586,7 +672,15 @@ impl Runner {
         self.sh.clear_said(&["final", "schedwait", "scheddiff"]);
         *self.sh.current.lock().unwrap() = Some(code.to_string());
         let c = code.to_string();
+        let rc = self.sh.config().release_codes.get(code).cloned().unwrap_or_default();
+        *self.sh.want_final.lock().unwrap() = false;
+        *self.sh.want_republish.lock().unwrap() = false;
         self.sh.set(|st| {
+            st.release_code = rc;
+            st.claim_blocked = false;
+            st.event_note.clear();
+            st.awards_requested = false;
+            st.republish_requested = false;
             st.event_code = c.clone();
             st.event_title.clear();
             st.schedule.clear();
@@ -602,11 +696,12 @@ impl Runner {
     /// when the admin asks (Republish schedule).
     fn auto_schedule(&mut self, c2: &C2, cloud: &Cloud, status: Option<&Value>) -> Result<(), Fail> {
         let published = status.is_some_and(|v| v["schedule"].as_bool() == Some(true));
-        let republish = status.is_some_and(|v| v["republish"].as_bool() == Some(true));
+        let local_republish = *self.sh.want_republish.lock().unwrap();
+        let republish = local_republish || status.is_some_and(|v| v["republish"].as_bool() == Some(true));
         let local = self.event_dir().join("schedule.json");
         let want = match status {
             Some(_) => !published || republish,
-            None => !local.exists(),
+            None => !local.exists() || local_republish,
         };
         let sched = match payload::schedule(c2).map_err(Fail::C2)? {
             Ok(v) => v,
@@ -638,13 +733,16 @@ impl Runner {
                              Duration::from_secs(3600), None);
             return Ok(());
         }
-        if self.sched_seen.as_deref() != Some(sig.as_str()) {
+        if !local_republish && self.sched_seen.as_deref() != Some(sig.as_str()) {
             self.sched_seen = Some(sig); // publish on the next check if it hasn't changed by then
             return Ok(());
         }
         let _ = write_json(&local, &sched);
         match cloud.put(&self.code, "schedule", &sched) {
             Ok(r) => {
+                self.take_release(&r);
+                *self.sh.want_republish.lock().unwrap() = false;
+                self.sh.set(|st| st.republish_requested = false);
                 let n = r["matches"].as_u64().unwrap_or(0);
                 self.sh.log(&format!("Schedule published for {}: {n} matches.", self.code));
                 self.sh.set(|st| st.schedule = "published".into());
@@ -705,8 +803,14 @@ impl Runner {
             return Ok(());
         }
         let doc = read_json(&out).unwrap_or(payload);
+        let is_final_doc = doc["final"] == json!(true);
         match cloud.put(&self.code, "data", &doc) {
-            Ok(_) => {
+            Ok(r) => {
+                self.take_release(&r);
+                if is_final_doc && *self.sh.want_final.lock().unwrap() {
+                    *self.sh.want_final.lock().unwrap() = false;
+                    self.sh.set(|st| st.awards_requested = false);
+                }
                 if self.offline {
                     self.sh.log("Back online.");
                     self.offline = false;
@@ -746,6 +850,19 @@ impl Runner {
 
     fn cloud_error(&mut self, e: HttpError) {
         match e.status() {
+            Some(403) if e.to_string().contains("different C2") => {
+                let msg = "Another C2 owns this event on the results site, so it isn't published from here. \
+                    If this C2 was rebuilt, enter the event's release code; otherwise ask the site admin.";
+                self.sh.set(|st| {
+                    st.claim_blocked = true;
+                    st.event_note = msg.into();
+                });
+                self.sh.say_once("claimblocked", &format!("{}: {e}", self.code), Duration::from_secs(3600),
+                                 Some("Event claimed by another C2"));
+            }
+            Some(400) if e.to_string().contains("out of date") => {
+                self.sh.say_once("outdated", &format!("{e}"), Duration::from_secs(3600), Some("Update the publisher"));
+            }
             Some(401) | Some(403) => {
                 self.site_ok = false; // re-check registration next pass
                 self.sh.check_now();
@@ -816,7 +933,13 @@ fn field_loop(sh: Arc<Shared>) {
         if !due || Instant::now() < retry_at || sh.status().site != "ok" {
             continue;
         }
-        match Cloud::new(&cfg.api, &cfg.device_token).put(&code, "fields", &doc) {
+        let mut cloud = Cloud::new(&cfg.api, &cfg.device_token);
+        cloud.claim = sh.claim.lock().unwrap().clone();
+        cloud.release = cfg.release_codes.get(&code).cloned().unwrap_or_default();
+        if sh.status().claim_blocked {
+            continue;
+        }
+        match cloud.put(&code, "fields", &doc) {
             Ok(_) => {
                 sent_sig = sig;
                 sent_at = Some(Instant::now());

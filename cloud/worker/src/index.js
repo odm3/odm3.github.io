@@ -109,6 +109,51 @@ async function principal(request, env) {
   return { ...(await eventFromKey(request, env)), kind: "event" };
 }
 
+// Feature flag (wrangler.jsonc "vars": CLAIMS = "on" | "off").
+// off: a machine publishes once an admin approves it on the admin page.
+// on:  machines are approved automatically; what lets a machine publish an event is proof that it is
+//      approved in that event's C2: the hash of the event code + C2's event GUID (header X-C2-Claim).
+//      The first machine to publish an event claims it; machines on the same C2 publish freely; a
+//      different C2 is refused unless it has the event's release code (X-C2-Release) or an admin
+//      releases the claim. Claims hold only hashes of hashes, so even if read they can't be replayed.
+function claimsOn(env) {
+  return String(env.CLAIMS || "").trim().toLowerCase() === "on";
+}
+
+function releaseCode() {
+  const raw = new Uint8Array(12);
+  crypto.getRandomValues(raw);
+  const c = [...raw].map((x) => CODE_ALPHABET[x % CODE_ALPHABET.length]).join("");
+  return `${c.slice(0, 4)}-${c.slice(4, 8)}-${c.slice(8)}`;
+}
+
+const normRelease = (s) => String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+
+/** Returns {} or {releaseCode} (shown once, when this request claimed or re-claimed the event). */
+async function checkClaim(request, env, rec, code) {
+  if (!claimsOn(env) || rec.kind !== "device") return {};
+  const claim = (request.headers.get("X-C2-Claim") || "").trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(claim)) {
+    throw new HttpError(400, "This publisher is out of date: it doesn't send C2 proof. Update the app.");
+  }
+  const h = await sha256(`claim:${claim}`);
+  const key = `claims/${code}.json`;
+  const cur = await getJson(env, key);
+  if (cur && cur.h === h) return {};
+  const issue = async (extra) => {
+    const rc = releaseCode();
+    await put(env, key, { h, rel: await sha256(`release:${code}:${normRelease(rc)}`), at: new Date().toISOString(),
+      by: rec.name || "", ...extra }, "no-store");
+    return rc;
+  };
+  if (!cur) return { releaseCode: await issue({}) };
+  const rel = request.headers.get("X-C2-Release");
+  if (rel && (await sha256(`release:${code}:${normRelease(rel)}`)) === cur.rel) {
+    return { releaseCode: await issue({ reclaimedFrom: cur.at }), reclaimed: true };
+  }
+  throw new HttpError(403, "This event is claimed by a different C2. Enter the event's release code in the app, or ask the site admin to release it.");
+}
+
 function mayPublish(rec, code) {
   if (!CODE_RE.test(code)) throw new HttpError(400, "Bad event code.");
   if (rec.kind === "event" && rec.code !== code) throw new HttpError(403, `This key is for event ${rec.code}, not ${code}.`);
@@ -253,7 +298,6 @@ function cleanSchedule(d, code) {
     event: {
       code, title: str(ev.title, 100), sub: str(ev.sub, 120), date: str(ev.date, 40), sku: str(ev.sku || code, 40),
       iso: /^\d{4}-\d{2}-\d{2}$/.test(ev.iso) ? ev.iso : "",
-      c2id: str(ev.c2id, 60).replace(/[^A-Za-z0-9-]/g, ""),
     },
     fields: arr(d.fields, 40).map((f) => str(f, 40)),
     raw,
@@ -305,11 +349,17 @@ async function route(request, env) {
   }
   if (parts[0] !== "v1") throw new HttpError(404, "Not found.");
 
-  if (m === "GET" && parts[1] === "health") return json({ ok: true, adminTokenSet: !!adminToken(env) });
+  if (m === "GET" && parts[1] === "health") return json({ ok: true, adminTokenSet: !!adminToken(env), claims: claimsOn(env) });
 
   // A machine asks to be registered: it gets a token now that only works once an admin approves its code.
   if (m === "POST" && parts[1] === "devices" && parts[2] === "start") {
     const b = await readBody(request, 1024);
+    if (claimsOn(env)) {
+      const token = "dvk_" + randomHex(32), hash = await sha256(token);
+      await put(env, `devices/${hash}.json`, { id: hash.slice(0, 10), name: str(b.name, 60) || "C2 machine",
+        approvedAt: new Date().toISOString(), auto: true, revoked: false }, "no-store");
+      return json({ token, code: "", approved: true }, 201);
+    }
     const pend = await pendingDevices(env);
     if (pend.length >= 20) throw new HttpError(429, "Too many machines waiting for approval. Try again later.");
     const token = "dvk_" + randomHex(32), code = pairingCode();
@@ -323,6 +373,8 @@ async function route(request, env) {
     requireAdmin(request, env);
     const events = (await getJson(env, "events/index.json")) || [];
     for (const e of events.slice(0, 30)) {
+      const cl = await getJson(env, `claims/${e.code}.json`);
+      if (cl) e.claim = { at: cl.at, by: cl.by };
       if (e.status === "live") {
         const f = await getJson(env, `events/${e.code}/live/fields.json`);
         e.heartbeat = f ? f.updated : null;
@@ -330,7 +382,7 @@ async function route(request, env) {
     }
     const devs = (await devices(env)).map(({ key, ...d }) => d);
     const pend = (await pendingDevices(env)).map(({ key, code, name, created }) => ({ code, name, created }));
-    return json({ events, devices: devs, pending: pend });
+    return json({ events, devices: devs, pending: pend, claims: claimsOn(env) });
   }
   if (parts[1] === "admin" && parts[2] === "devices") {
     requireAdmin(request, env);
@@ -368,7 +420,7 @@ async function route(request, env) {
       await put(env, `keys/${await sha256(key)}.json`,
         { code, created: new Date().toISOString(), label: str(b.label, 80), revoked: false }, "no-store");
       const meta = await updateMeta(env, code, {
-        title: str(b.title, 100), sub: str(b.sub, 120), date: str(b.date, 20), c2id: str(b.id, 60),
+        title: str(b.title, 100), sub: str(b.sub, 120), date: str(b.date, 20),
       });
       return json({ code, key, meta }, 201);
     }
@@ -384,6 +436,11 @@ async function route(request, env) {
       const rec = await getJson(env, k);
       if (!rec || rec.code !== parts[3]) throw new HttpError(404, "No such key for this event.");
       await put(env, k, { ...rec, revoked: true, revokedAt: new Date().toISOString() }, "no-store");
+      return json({ ok: true });
+    }
+    if (m === "POST" && parts.length === 5 && parts[4] === "release") {
+      // the next C2 to publish this event claims it
+      await env.DATA.delete(`claims/${parts[3]}.json`);
       return json({ ok: true });
     }
     if (m === "POST" && parts.length === 5 && parts[4] === "flags") {
@@ -423,10 +480,11 @@ async function route(request, env) {
     const code = parts[2];
     const rec = await principal(request, env);
     mayPublish(rec, code);
+    const claimed = await checkClaim(request, env, rec, code);
     const meta = await getJson(env, `events/${code}/meta.json`);
     const sched = await env.DATA.get(`events/${code}/schedule.json`);
     return json({
-      code, known: !!meta, title: (meta && meta.title) || "", status: (meta && meta.status) || "new",
+      ...claimed, code, known: !!meta, title: (meta && meta.title) || "", status: (meta && meta.status) || "new",
       schedule: !!sched, republish: !!(meta && meta.republish), publishFinal: !!(meta && meta.publishFinal),
     });
   }
@@ -436,14 +494,15 @@ async function route(request, env) {
     const code = parts[2];
     const rec = await principal(request, env);
     mayPublish(rec, code);
+    const claimed = await checkClaim(request, env, rec, code);
     await touchDevice(env, rec, code);
     const by = rec.kind === "device" ? rec.name : undefined;
     const kind = parts[3];
     if (kind === "schedule") {
       const s = cleanSchedule(await readBody(request, LIMITS.schedule), code);
       await put(env, `events/${code}/schedule.json`, s, CACHE.schedule);
-      await updateMeta(env, code, { title: s.event.title, sub: s.event.sub, date: s.event.iso || undefined, c2id: s.event.c2id || undefined, fields: s.fields.length, republish: false, publisher: by });
-      return json({ ok: true, matches: s.raw.split("|").length });
+      await updateMeta(env, code, { title: s.event.title, sub: s.event.sub, date: s.event.iso || undefined, fields: s.fields.length, republish: false, publisher: by });
+      return json({ ...claimed, ok: true, matches: s.raw.split("|").length });
     }
     if (kind === "data") {
       const d = cleanData(await readBody(request, LIMITS.data));
@@ -464,12 +523,12 @@ async function route(request, env) {
         await put(env, `events/${code}/history/${ts}.json`, d, CACHE.history);
       }
       if (d.final && (meta.status !== "final" || meta.publishFinal)) await updateMeta(env, code, { status: "final", publishFinal: false });
-      return json({ ok: true, changed: !same });
+      return json({ ...claimed, ok: true, changed: !same });
     }
     if (kind === "fields") {
       const f = cleanFields(await readBody(request, LIMITS.fields));
       await put(env, `events/${code}/live/fields.json`, f, CACHE.fields); // its "updated" doubles as the heartbeat
-      return json({ ok: true });
+      return json({ ...claimed, ok: true });
     }
     throw new HttpError(404, "Unknown upload type.");
   }

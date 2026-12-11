@@ -296,7 +296,7 @@ var key = (segs[0] || "").toLowerCase();
 function start() {
   if (!key || key == "index.html") { showList(); return; }
   EV.list().then(function (l) {
-    var e = l.find(function (x) { return [x.code, x.id, x.c2id, x.slug].some(function (v) { return v && String(v).toLowerCase() === key; }); });
+    var e = l.find(function (x) { return [x.code, x.slug].some(function (v) { return v && String(v).toLowerCase() === key; }); });
     if (e) open(e); else fail("No event found for “" + segs[0] + "”.");
   }, function () { fail("Couldn't load the event list. Check the connection and reload."); });
 }

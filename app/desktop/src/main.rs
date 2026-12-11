@@ -34,6 +34,21 @@ fn get_event_override(state: tauri::State<'_, AppState>) -> String {
 }
 
 #[tauri::command]
+fn publish_awards(state: tauri::State<'_, AppState>) {
+    state.0.publish_awards();
+}
+
+#[tauri::command]
+fn republish_schedule(state: tauri::State<'_, AppState>) {
+    state.0.republish_schedule();
+}
+
+#[tauri::command]
+fn set_release_code(state: tauri::State<'_, AppState>, code: String) {
+    state.0.set_release_code(&code);
+}
+
+#[tauri::command]
 fn check_now(state: tauri::State<'_, AppState>) {
     state.0.check_now();
 }
@@ -135,6 +150,9 @@ fn main() {
             get_event_override,
             check_now,
             register_again,
+            publish_awards,
+            republish_schedule,
+            set_release_code,
             open_url,
             get_autostart,
             set_autostart

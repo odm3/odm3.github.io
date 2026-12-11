@@ -8,7 +8,8 @@ Writes (committed; the hosts have no build step):
   announce/index.html   announcer    (announcer.blackmathnerd.app)  same routes
   _redirects, _headers  results host: hide _tools, allow cross-origin reads of the legacy files
 
-Both apps find an event by its code (RECF SKU), C2 event id or folder name. They load it from:
+Both apps find an event by its code (RECF SKU) or legacy folder name. Never by C2's event GUID: that GUID
+is the secret behind the publisher's proof of C2 access, so it is never published. They load it from:
   - the cloud: data.blackmathnerd.app/events/<code>/... (R2, written by the publisher through the API Worker)
   - legacy events committed to this repo (events.json + <folder>/schedule.js, data.json), e.g. route1rumble
   - on the venue network, the publisher's own server (same origin /events/<code>/...), no internet needed:
@@ -166,7 +167,7 @@ var key = (segs[0] || "").toLowerCase();
 function start() {
   if (!key || key == "index.html") { showList(); return; }
   EV.list().then(function (l) {
-    var e = l.find(function (x) { return [x.code, x.id, x.c2id, x.slug].some(function (v) { return v && String(v).toLowerCase() === key; }); });
+    var e = l.find(function (x) { return [x.code, x.slug].some(function (v) { return v && String(v).toLowerCase() === key; }); });
     if (e) open(e); else fail("No event found for “" + segs[0] + "”.");
   }, function () { fail("Couldn't load the event list. Check the connection and reload."); });
 }

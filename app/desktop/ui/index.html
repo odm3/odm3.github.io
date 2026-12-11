@@ -75,6 +75,15 @@ label{display:flex;align-items:center;gap:6px;cursor:pointer}
 <dt>Last upload</dt><dd id="evUp"></dd>
 </dl>
 <div class="row" id="evLinks" hidden><button id="openResults">Open results</button><button id="openAnn">Open announcer</button></div>
+<div id="evActions" hidden>
+<div class="row"><button id="awards">Publish awards</button><button id="republish">Republish schedule</button></div>
+<div class="hint" id="actionHint">Publish awards only after the ceremony. Republish the schedule only if it changed in C2.</div>
+</div>
+<div id="relShow" class="hint" hidden style="margin-top:8px">Release code for this event: <b id="relCode" style="user-select:text;-webkit-user-select:text"></b>. Keep it somewhere safe. It's needed only if C2 is rebuilt.</div>
+<div id="relAsk" hidden style="margin-top:8px">
+<div class="hint">If this C2 was rebuilt, enter the event's release code (shown on the computer that first published it).</div>
+<div class="row"><input type="text" id="relInput" placeholder="XXXX-XXXX-XXXX" aria-label="Release code"><button id="saveRel">Use code</button></div>
+</div>
 <details>
 <summary>Publish a test event</summary>
 <div class="hint" style="margin-top:6px">Events that aren't linked to RECF aren't published. To publish one anyway (for testing), give it a code. Leave blank for normal events.</div>

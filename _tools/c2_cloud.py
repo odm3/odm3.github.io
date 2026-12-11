@@ -51,7 +51,7 @@ def save_config(cfg):
         pass
 
 
-def call(api, method, path, token, body=None, timeout=20):
+def call(api, method, path, token, body=None, timeout=20, headers=None):
     data = json.dumps(body, separators=(",", ":")).encode() if body is not None else None
     r = urllib.request.Request(api.rstrip("/") + path, data=data, method=method)
     r.add_header("User-Agent", UA)
@@ -60,6 +60,9 @@ def call(api, method, path, token, body=None, timeout=20):
         r.add_header("Content-Type", "application/json")
     if token:
         r.add_header("Authorization", f"Bearer {token}")
+    for k, v in (headers or {}).items():
+        if v:
+            r.add_header(k, v)
     try:
         with urllib.request.urlopen(r, timeout=timeout) as resp:
             raw = resp.read()
@@ -82,19 +85,41 @@ class Cloud:
         self.fixed = cfg.get("code") or ""  # event-key mode: the only event this computer may publish
         self.code = ""
         self.dir = CACHE_ROOT / "unknown"
+        self.claim = ""  # proof of C2 access: sha256 of the event code + C2's event GUID (never the GUID)
 
     def set_event(self, code):
         self.code = code
         self.dir = CACHE_ROOT / code
 
+    def set_claim(self, code, c2_event_id):
+        import hashlib
+        self.claim = hashlib.sha256(f"c2claim:v1:{code.lower()}:{str(c2_event_id or '').lower()}".encode()).hexdigest()
+
+    def _headers(self):
+        try:
+            rel = (self.dir / "release.txt").read_text(encoding="utf-8").strip()
+        except OSError:
+            rel = ""
+        return {"X-C2-Claim": self.claim, "X-C2-Release": rel}
+
+    def _take_release(self, res):
+        rc = (res or {}).get("releaseCode") if isinstance(res, dict) else None
+        if rc:
+            self.dir.mkdir(parents=True, exist_ok=True)
+            (self.dir / "release.txt").write_text(rc, encoding="utf-8")
+            print(f"[results site] This C2 claimed {self.code}. Release code: {rc} "
+                  f"(saved in {self.dir / 'release.txt'}; needed only if C2 is rebuilt)", flush=True)
+        return res
+
     def whoami(self):
         return call(self.api, "GET", "/v1/whoami", self.key)
 
     def status(self):
-        return call(self.api, "GET", f"/v1/events/{self.code}/status", self.key)
+        return self._take_release(call(self.api, "GET", f"/v1/events/{self.code}/status", self.key, headers=self._headers()))
 
     def put(self, kind, obj, query=""):
-        return call(self.api, "PUT", f"/v1/events/{self.code}/{kind}{query}", self.key, obj)
+        return self._take_release(call(self.api, "PUT", f"/v1/events/{self.code}/{kind}{query}", self.key, obj,
+                                       headers=self._headers()))
 
     def save_local(self, name, obj):
         self.dir.mkdir(parents=True, exist_ok=True)

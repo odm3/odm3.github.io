@@ -38,7 +38,7 @@ const DATA = {
 };
 
 test("health needs no auth", async () => {
-  assert.deepEqual((await call(env(), "GET", "/v1/health")).body, { ok: true, adminTokenSet: true });
+  assert.deepEqual((await call(env(), "GET", "/v1/health")).body, { ok: true, adminTokenSet: true, claims: false });
 });
 
 test("admin routes reject a missing or wrong token", async () => {
@@ -245,4 +245,74 @@ test("the admin page is served with a strict policy", async () => {
   assert.equal(res.status, 200);
   assert.match(res.headers.get("Content-Security-Policy"), /default-src 'none'/);
   assert.match(await res.text(), /Results admin/);
+});
+
+// ---- C2 proof (feature flag CLAIMS=on)
+const claimEnv = () => ({ DATA: new FakeR2(), ADMIN_TOKEN: ADMIN, CLAIMS: "on" });
+const hex = (c) => c.repeat(64);
+async function callH(e, method, path, { token, body, headers = {} } = {}) {
+  const h = { ...headers };
+  if (token) h.Authorization = `Bearer ${token}`;
+  if (body !== undefined) h["Content-Type"] = "application/json";
+  const res = await worker.fetch(new Request("https://api.example" + path, { method, headers: h,
+    body: body === undefined ? undefined : JSON.stringify(body) }), e);
+  return { status: res.status, body: await res.json() };
+}
+
+test("claims on: machines are approved at once; the first C2 claims an event", async () => {
+  const e = claimEnv();
+  const s = await call(e, "POST", "/v1/devices/start", { body: { name: "Gym laptop" } });
+  assert.equal(s.body.approved, true);
+  const token = s.body.token;
+  assert.equal((await call(e, "GET", "/v1/whoami", { token })).body.name, "Gym laptop");
+  assert.equal((await callH(e, "PUT", "/v1/events/ACH1/data", { token, body: DATA })).status, 400); // no proof
+  const first = await callH(e, "GET", "/v1/events/ACH1/status", { token, headers: { "X-C2-Claim": hex("a") } });
+  assert.match(first.body.releaseCode, /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+  const again = await callH(e, "PUT", "/v1/events/ACH1/data", { token, body: DATA, headers: { "X-C2-Claim": hex("a") } });
+  assert.equal(again.status, 200);
+  assert.equal(again.body.releaseCode, undefined);
+  assert.ok(!JSON.stringify([...e.DATA.objects.values()]).includes(hex("a")), "the claim itself is never stored");
+  // a second machine on the same C2 publishes freely
+  const t2 = (await call(e, "POST", "/v1/devices/start", { body: { name: "Backup" } })).body.token;
+  assert.equal((await callH(e, "PUT", "/v1/events/ACH1/data", { token: t2, body: DATA, headers: { "X-C2-Claim": hex("a") } })).status, 200);
+  // a different C2 is refused, then gets in with the release code
+  const other = await callH(e, "PUT", "/v1/events/ACH1/data", { token: t2, body: DATA, headers: { "X-C2-Claim": hex("b") } });
+  assert.equal(other.status, 403);
+  assert.match(other.body.error, /claimed by a different C2/);
+  const bad = await callH(e, "PUT", "/v1/events/ACH1/data", { token: t2, body: DATA, headers: { "X-C2-Claim": hex("b"), "X-C2-Release": "AAAA-AAAA-AAAA" } });
+  assert.equal(bad.status, 403);
+  const re = await callH(e, "PUT", "/v1/events/ACH1/data", { token: t2, body: DATA,
+    headers: { "X-C2-Claim": hex("b"), "X-C2-Release": first.body.releaseCode.toLowerCase().replace(/-/g, " ") } });
+  assert.equal(re.status, 200);
+  assert.equal(re.body.reclaimed, true);
+  assert.notEqual(re.body.releaseCode, first.body.releaseCode);
+  assert.equal((await callH(e, "PUT", "/v1/events/ACH1/data", { token, body: DATA, headers: { "X-C2-Claim": hex("a") } })).status, 403);
+});
+
+test("claims on: the admin can release a claim; event keys are unaffected", async () => {
+  const e = claimEnv();
+  const token = (await call(e, "POST", "/v1/devices/start", { body: {} })).body.token;
+  await callH(e, "GET", "/v1/events/ACH2/status", { token, headers: { "X-C2-Claim": hex("a") } });
+  await callH(e, "PUT", "/v1/events/ACH2/data", { token, body: DATA, headers: { "X-C2-Claim": hex("a") } });
+  const ov = (await call(e, "GET", "/v1/admin/overview", { token: ADMIN })).body;
+  assert.equal(ov.claims, true);
+  assert.ok(ov.events[0].claim.at);
+  assert.equal((await call(e, "POST", "/v1/admin/events/ACH2/release", { token: ADMIN })).status, 200);
+  assert.ok((await callH(e, "GET", "/v1/events/ACH2/status", { token, headers: { "X-C2-Claim": hex("c") } })).body.releaseCode);
+  const key = await newEvent(e, "ACH3");
+  assert.equal((await call(e, "PUT", "/v1/events/ACH3/data", { token: key, body: DATA })).status, 200);
+});
+
+test("claims off: the claim header is ignored and approval is still required", async () => {
+  const e = env();
+  const s = await call(e, "POST", "/v1/devices/start", { body: {} });
+  assert.match(s.body.code, /-/);
+  assert.equal((await callH(e, "GET", "/v1/whoami", { token: s.body.token })).body.pending, true);
+});
+
+test("the C2 event GUID is never published", async () => {
+  const e = env();
+  const key = await newEvent(e);
+  await call(e, "PUT", "/v1/events/ACH20269967/schedule", { token: key, body: { ...SCHEDULE, event: { ...SCHEDULE.event, c2id: "af2590e1-6f75-42d9-9571-1e1a2822e605" } } });
+  assert.ok(!JSON.stringify([...e.DATA.objects.values()]).includes("af2590e1"));
 });

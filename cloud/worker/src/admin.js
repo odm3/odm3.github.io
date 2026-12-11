@@ -44,6 +44,7 @@ input{font:16px system-ui,sans-serif;padding:9px 12px;border:2px solid var(--ink
 <form id="lf" class="row"><input id="tok" type="password" autocomplete="current-password" aria-label="Admin token" class="grow"><button class="go">Sign in</button></form>
 </section>
 <section id="app" hidden>
+<p id="claimsNote" class="sub" hidden>C2 proof is on: a machine may publish an event only if it's approved in that event's C2. The first C2 to publish an event claims it.</p>
 <h2>Machines waiting for approval</h2>
 <div id="pending"></div>
 <form id="af" class="row"><input id="acode" placeholder="Code shown on the machine, e.g. K7Q-4PX" aria-label="Approval code" class="grow" autocomplete="off" autocapitalize="characters"><input id="aname" placeholder="Name (optional)" aria-label="Machine name"><button class="go">Approve</button></form>
@@ -87,7 +88,8 @@ function act(btn, method, path, body, done) {
 function load() {
   return api("GET", "overview").then(function (o) {
     $("login").style.display = "none"; $("app").hidden = false;
-    $("pending").innerHTML = o.pending.length ? o.pending.map(function (p) {
+    $("claimsNote").hidden = !o.claims;
+    $("pending").innerHTML = o.claims ? '<p class="empty">Not needed: machines are approved automatically and publish only events whose C2 approved them.</p>' : o.pending.length ? o.pending.map(function (p) {
       return '<div class="row"><div class="grow"><div class="code">' + esc(p.code) + '</div><div class="meta">' + esc(p.name) + " · asked " + esc(ago(p.created)) +
         '</div></div><button class="go" data-approve="' + esc(p.code) + '">Approve</button></div>';
     }).join("") : '<p class="empty">None. Run "c2-results register" on a C2 machine and its code appears here.</p>';
@@ -96,15 +98,17 @@ function load() {
       var state = e.status == "live" ? (fresh ? '<span class="pill live">Publishing</span>' : '<span class="pill stale">Publisher quiet ' + esc(ago(hb)) + "</span>")
         : '<span class="pill">' + esc(e.status == "final" ? "Final" : e.status == "hidden" ? "Hidden" : e.status) + "</span>";
       var flags = [e.publishFinal ? "awards requested" : "", e.republish ? "schedule republish requested" : ""].filter(Boolean).join(" · ");
+      var claim = e.claim ? '<div class="meta">Claimed by a C2' + (e.claim.by ? " via " + esc(e.claim.by) : "") + " · " + esc(ago(e.claim.at)) + "</div>" : "";
       var c = esc(e.code);
       return '<div class="row"><div class="grow"><div class="name">' + esc(e.title || e.code) + "</div>" +
         '<div class="meta">' + c + (e.date ? " · " + esc(e.date) : "") + (e.publisher ? " · " + esc(e.publisher) : "") + "</div>" +
-        '<div class="meta">' + state + (flags ? " " + esc(flags) : "") + "</div></div>" +
+        '<div class="meta">' + state + (flags ? " " + esc(flags) : "") + "</div>" + claim + "</div>" +
         '<button class="go" data-flag="publishFinal" data-code="' + c + '">Publish awards</button>' +
         '<button data-flag="republish" data-code="' + c + '">Republish schedule</button>' +
         (e.status == "hidden" ? '<button data-status="live" data-code="' + c + '">Show</button>'
           : '<button class="warn" data-status="hidden" data-code="' + c + '">Hide</button>') +
-        (e.status == "final" ? '<button data-status="live" data-code="' + c + '">Reopen</button>' : "") + "</div>";
+        (e.status == "final" ? '<button data-status="live" data-code="' + c + '">Reopen</button>' : "") +
+        (e.claim ? '<button class="warn" data-release="' + c + '">Release claim</button>' : "") + "</div>";
     }).join("") : '<p class="empty">No events yet. They appear when a registered machine publishes one.</p>';
     $("devices").innerHTML = o.devices.length ? o.devices.map(function (d) {
       return '<div class="row"><div class="grow"><div class="name">' + esc(d.name) + (d.revoked ? ' <span class="pill stale">Removed</span>' : "") + "</div>" +
@@ -119,6 +123,7 @@ document.addEventListener("click", function (ev) {
   else if (b.dataset.flag == "publishFinal") { if (confirm("Publish award winners for " + b.dataset.code + " now? Only do this after the ceremony.")) act(b, "POST", "events/" + b.dataset.code + "/flags", {publishFinal: true}, "Awards requested. They appear within about 2 minutes."); }
   else if (b.dataset.flag == "republish") act(b, "POST", "events/" + b.dataset.code + "/flags", {republish: true}, "Schedule republish requested.");
   else if (b.dataset.status) act(b, "POST", "events/" + b.dataset.code + "/status", {status: b.dataset.status}, "Updated.");
+  else if (b.dataset.release) { if (confirm("Release " + b.dataset.release + "? The next C2 that publishes it will own it. Do this only if you know which C2 is the real one.")) act(b, "POST", "events/" + b.dataset.release + "/release", null, "Claim released."); }
   else if (b.dataset.revoke) { if (confirm("Remove this machine? It stops publishing until it's registered again.")) act(b, "POST", "devices/" + b.dataset.revoke + "/revoke", null, "Machine removed."); }
   else if (b.id == "out") signOut();
 });

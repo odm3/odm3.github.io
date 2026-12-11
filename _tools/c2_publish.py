@@ -335,7 +335,7 @@ def schedule_from_c2(c2, title=None, sub=None):
     first = datetime.fromisoformat(ms[0]["scheduledAt"].replace("Z", "+00:00")).astimezone()
     meta = {"title": title or ev.get("name") or "Event", "sub": sub or "",
             "date": first.strftime("%A, %b ") + str(first.day), "sku": ev.get("eventManagementSystemEventSku", ""),
-            "iso": first.strftime("%Y-%m-%d"), "c2id": ev.get("id") or ""}
+            "iso": first.strftime("%Y-%m-%d")}
     sched = {"event": meta, "fields": [f.get("name", "") for f in used], "raw": "|".join(rows)}
     return sched, ev, skipped
 
@@ -344,7 +344,6 @@ def export_schedule(c2, site, title=None, sub=None):
     sched, ev, skipped = schedule_from_c2(c2, title, sub)
     meta = dict(sched["event"])
     iso = meta.pop("iso")
-    meta.pop("c2id", None)
     n, nf = len(sched["raw"].split("|")), len(sched["fields"])
     note = f"{n} matches on {nf} fields" + (f"; skipped {', '.join(skipped)}" if skipped else "")
     cloud = CLOUD["c"]
@@ -358,7 +357,7 @@ def export_schedule(c2, site, title=None, sub=None):
           ",raw:" + json.dumps(sched["raw"]) + "};\n" + SCHEDULE_HELPERS)
     site.mkdir(parents=True, exist_ok=True)
     (site / "schedule.js").write_text(js, encoding="utf-8")
-    update_registry(site.name, {"code": ev.get("eventManagementSystemEventSku") or None, "id": ev.get("id"),
+    update_registry(site.name, {"code": ev.get("eventManagementSystemEventSku") or None,
                                 "title": meta["title"], "sub": meta["sub"], "date": iso})
     log(f"Wrote {site.name}/schedule.js: {note}")
     log("Check the pages locally, then commit and push it yourself (the schedule never auto-publishes).")
@@ -892,7 +891,10 @@ def run_cloud(c2, cloud, a, c2_control):
 
 def cloud_target(c2, cloud):
     """The event to publish right now, or None (logged once) when there's nothing safe to publish."""
-    sku = ((c2.get("/api/event") or {}).get("eventManagementSystemEventSku") or "").strip() or EVENT_OVERRIDE["code"]
+    ev = c2.get("/api/event") or {}
+    sku = (ev.get("eventManagementSystemEventSku") or "").strip() or EVENT_OVERRIDE["code"]
+    if sku:
+        cloud.set_claim(sku, ev.get("id"))
     if cloud.kind == "event":
         if sku and sku.lower() != cloud.fixed.lower():
             EVENT_WARN["ok"] = False

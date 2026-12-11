@@ -183,7 +183,7 @@ pub fn build(c2: &C2, cache: &mut ScoreCache, seeded: &Map<String, Value>, award
 pub struct NoSchedule;
 
 /// The frozen schedule: practice and qualification matches with local times, fields and teams.
-/// Same shape the apps load as schedule.json: {event:{title,sub,date,sku,iso,c2id}, fields:[..], raw:"P1,10:00AM,0,a,b,c,d|.."}
+/// Same shape the apps load as schedule.json: {event:{title,sub,date,sku,iso}, fields:[..], raw:"P1,10:00AM,0,a,b,c,d|.."}
 pub fn schedule(c2: &C2) -> HttpResult<Result<Value, NoSchedule>> {
     let ev = c2.get("/api/event")?;
     let fields: Vec<Value> = arr(c2.get("/api/fields"))?.into_iter().filter(|f| f["deletedAt"].is_null()).collect();
@@ -227,7 +227,6 @@ pub fn schedule(c2: &C2) -> HttpResult<Result<Value, NoSchedule>> {
         "date": format!("{}{}", first.format("%A, %b "), first.format("%-d")),
         "sku": s(&ev, "eventManagementSystemEventSku"),
         "iso": first.format("%Y-%m-%d").to_string(),
-        "c2id": id_str(&ev["id"]),
     });
     let names: Vec<&str> = used.iter().map(|f| s(f, "name")).collect();
     Ok(Ok(json!({"event": event, "fields": names, "raw": rows.join("|")})))
