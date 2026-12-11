@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Build the stand-alone announcer site (announcers.blackmathnerd.app) from the event announcer page.
+"""Build the stand-alone announcer site (announcer.blackmathnerd.app) from the event announcer page.
 
     python3 _tools/build_announce.py            # after changing announcer.html or events.json
 
 Writes (all committed; no build step on the hosts):
-  announce/app.html     the announcer, loading any event by its route:  /<event code | C2 event id | folder>
-  announce/index.html   list of events
-  announce/_redirects   Cloudflare Pages: every /<route> serves app.html
+  announce/index.html   the announcer. "/" lists events; "/<event code | C2 event id | folder>" opens one.
+                        Cloudflare Pages serves index.html for any unknown path (no 404.html = SPA mode),
+                        so no _redirects rules are needed (a rewrite to app.html loops on Pages' pretty URLs).
   _redirects            results site: /<event code> and /<C2 event id> redirect to the event folder
   _headers              results site: lets the announcer site read events.json and data.json (CORS)
 
@@ -22,6 +22,24 @@ RESULTS = "https://results.blackmathnerd.app/"
 
 BOOT = r"""<script>
 window.RESULTS_ORIGIN = "__RESULTS__";
+function showList() {
+  var st = document.createElement("style");
+  st.textContent = ".evl{max-width:760px;margin:0 auto;padding:40px max(16px,4vw)}.evl h1{font-size:clamp(32px,5vw,44px);line-height:1.05;margin:0 0 6px;letter-spacing:-.02em}.evl p{color:var(--mute);margin:0 0 24px}.evl a.ev{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 16px;padding:14px 16px;border:2px solid var(--ink);border-radius:12px;margin-bottom:12px;color:var(--ink);text-decoration:none}.evl a.ev:hover,.evl a.ev:focus-visible{background:color-mix(in srgb,var(--sign) 30%,var(--bg));outline:none}.evl a.ev b{font-size:20px;font-weight:800}.evl a.ev span{color:var(--mute);font-size:15px;grid-column:1/-1}.evl a.ev code{font:800 15px Overpass,sans-serif;align-self:center;white-space:nowrap}";
+  document.head.appendChild(st);
+  document.title = "Event Announcer";
+  var m = document.createElement("main"); m.className = "evl";
+  m.innerHTML = "<h1>Event announcer</h1><p>Pick an event, or go straight to /&lt;event code&gt;.</p><div id=\"evlist\">Loading events\u2026</div>";
+  document.body.replaceChildren(m);
+  var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]; }); };
+  fetch(RESULTS_ORIGIN + "events.json", {cache: "no-store"}).then(function (r) { return r.json(); }).then(function (list) {
+    list = (list || []).slice().sort(function (a, b) { return String(b.date).localeCompare(String(a.date)); });
+    document.getElementById("evlist").innerHTML = list.length ? list.map(function (e) {
+      var k = e.code || e.slug;
+      return '<a class="ev" href="/' + encodeURIComponent(k) + '"><b>' + esc(e.title) + '</b><code>' + esc(k) + '</code><span>' +
+        esc([e.sub, e.date, e.status == "final" ? "Final results" : "Live"].filter(Boolean).join(" \u00b7 ")) + '</span></a>';
+    }).join("") : "No events yet.";
+  }).catch(function () { document.getElementById("evlist").textContent = "Couldn't load the event list."; });
+}
 (function () {
   var raw = location.pathname.replace(/^\/+|\/+$/g, "").split("/")[0];
   var key = decodeURIComponent(raw || "").toLowerCase();
@@ -32,7 +50,7 @@ window.RESULTS_ORIGIN = "__RESULTS__";
     var a = document.createElement("a"); a.href = "/"; a.textContent = "All events"; d.appendChild(a);
     document.body.replaceChildren(d);
   }
-  if (!key) { location.replace("/"); return; }
+  if (!key) { showList(); return; }
   fetch(RESULTS_ORIGIN + "events.json", {cache: "no-store"}).then(function (r) { return r.json(); }).then(function (list) {
     var e = (list || []).find(function (x) {
       return [x.code, x.id, x.slug].some(function (v) { return v && String(v).toLowerCase() === key; });
@@ -116,9 +134,10 @@ def build(source_site, results):
     src = src.replace('<a href="./">Match list</a>', '<a id="mlink" href="' + results + '">Match list</a>', 1)
     out = REPO / "announce"
     out.mkdir(exist_ok=True)
-    (out / "app.html").write_text(src, encoding="utf-8")
-    (out / "index.html").write_text(INDEX.replace("__RESULTS__", results), encoding="utf-8")
-    (out / "_redirects").write_text("/:route /app.html 200\n/:route/ /app.html 200\n", encoding="utf-8")
+    (out / "index.html").write_text(src, encoding="utf-8")
+    for old in ("app.html", "_redirects"):
+        if (out / old).exists():
+            (out / old).unlink()
 
     events = json.loads((REPO / "events.json").read_text(encoding="utf-8"))
     lines = ["/_tools/* / 302", "/_tools / 302", "/announce/* / 302"]

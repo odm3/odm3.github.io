@@ -58,7 +58,7 @@ footer{border-top:1px solid var(--rule);padding-block:20px;color:var(--mute);fon
 <footer class="wrap">Results come from each event's Competition Control system and are published by the event partner.</footer>
 <script>
 {
-const ANN="https://announcers.blackmathnerd.app/";
+const ANN="https://announcer.blackmathnerd.app/";
 const $=id=>document.getElementById(id);
 const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt=d=>{if(!d)return"";const p=String(d).split("-").map(Number);if(p.length<3)return d;return new Date(p[0],p[1]-1,p[2]).toLocaleDateString([],{weekday:"short",month:"short",day:"numeric",year:"numeric"})};

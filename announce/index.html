@@ -3,39 +3,287 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Event Announcer</title>
+<title>Route 1 Rumble Announcer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#fff,#0f1012);--ink:light-dark(#111214,#f3f3f1);--mute:light-dark(#5d6168,#a4a8ae);--rule:light-dark(#e3e4e6,#2a2c30);--sign:#ffcc00}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+/* VOICE emcee table tool: read at a glance, mid-sentence, under arena lights
+   IDEA the old VEX TM announcer screen, set like a highway sign: one match, huge, then what's next
+   PICTURE the current match: red and blue alliance panels with team number, name, school, record
+   COLOUR white ground, alliance red and blue as full panels, sign yellow for controls and the match name
+   TYPE Overpass 800 for numbers and names, Overpass for detail
+   LAYOUT match header, two alliance panels side by side, then last result and on-deck rows; phone stacks red over blue */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1012);--ink:light-dark(#111214,#f3f3f1);--mute:light-dark(#5d6168,#a4a8ae);--rule:light-dark(#e3e4e6,#2a2c30);--red:#c81e2a;--blue:#1a56c4;--sign:#ffcc00;--signink:#111214;--panel:light-dark(#f4f4f3,#1a1b1e)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 Overpass,system-ui,sans-serif}
-main{max-width:760px;margin:0 auto;padding:40px max(16px,4vw)}
-h1{font-size:clamp(32px,5vw,44px);line-height:1.05;margin:0 0 6px;letter-spacing:-.02em}
-p{color:var(--mute);margin:0 0 24px}
-a.ev{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 16px;padding:14px 16px;border:2px solid var(--ink);border-radius:12px;margin-bottom:12px;color:var(--ink);text-decoration:none}
-a.ev:hover,a.ev:focus-visible{background:color-mix(in srgb,var(--sign) 30%,var(--bg));outline:none}
-a.ev b{font-size:20px;font-weight:800}
-a.ev span{color:var(--mute);font-size:15px}
-a.ev code{font:600 15px Overpass,monospace;align-self:center;white-space:nowrap}
-.st{grid-column:1/-1}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 Overpass,system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:1240px;margin:0 auto;padding-left:max(16px,3vw);padding-right:max(16px,3vw)}
+.top{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding-block:14px;border-bottom:1px solid var(--rule)}
+.brand{font-weight:800;font-size:18px}
+.brand span{color:var(--mute);font-weight:400}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button,select{font:600 16px Overpass,sans-serif;height:46px;border-radius:8px;border:2px solid var(--ink);background:var(--bg);color:var(--ink);padding:0 14px;cursor:pointer}
+button.go{background:var(--sign);color:var(--signink);border-color:var(--sign);font-weight:800}
+button:focus-visible,select:focus-visible{outline:3px solid var(--sign);outline-offset:2px}
+button:disabled{opacity:.35;cursor:default}
+.mh{display:flex;flex-wrap:wrap;gap:8px 22px;align-items:baseline;padding-top:22px}
+.mname{font-weight:800;font-size:clamp(44px,7vw,76px);line-height:1;letter-spacing:-.02em}
+.mname mark{background:var(--sign);color:var(--signink);padding:0 .14em;border-radius:6px}
+.meta{font-size:clamp(20px,2.4vw,28px);font-weight:600}
+.meta span{color:var(--mute);font-weight:400}
+.status{font-size:16px;font-weight:800;padding:2px 10px;border-radius:4px;background:var(--panel)}
+.alls{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;padding-block:18px}
+.al{border-radius:14px;color:#fff;padding:18px clamp(16px,2vw,26px);display:grid;gap:14px;align-content:start}
+.al.r{background:var(--red)}
+.al.b{background:var(--blue)}
+.al h2{margin:0;font-size:16px;font-weight:600;opacity:.85;display:flex;justify-content:space-between}
+.al h2 b{font-size:22px;opacity:1}
+.tm{background:rgba(255,255,255,.12);border-radius:10px;padding:12px 14px}
+.num{font-weight:800;font-size:clamp(36px,4.6vw,56px);line-height:1;letter-spacing:-.01em}
+.nm{font-weight:800;font-size:clamp(22px,2.4vw,30px);line-height:1.15;margin-top:4px;overflow-wrap:anywhere}
+.org{font-size:18px;opacity:.92;margin-top:2px}
+.rec{font-size:16px;margin-top:6px;display:flex;flex-wrap:wrap;gap:4px 12px}
+.rec b{font-weight:800}
+.low{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:16px;padding-bottom:28px}
+.box{background:var(--panel);border-radius:12px;padding:14px 16px}
+.box h3{margin:0 0 8px;font-size:16px;font-weight:800}
+.res{font-size:22px;font-weight:800}
+.res .rr{color:var(--red)}
+.res .bb{color:var(--blue)}
+.small{color:var(--mute);font-size:15px}
+.od{display:grid;grid-template-columns:max-content 5.6em 7.2em minmax(0,1fr) minmax(0,1fr);gap:4px 12px;align-items:baseline;padding:8px 0;border-top:1px solid var(--rule);font-variant-numeric:tabular-nums}
+.od:first-of-type{border-top:0}
+.od b{font-weight:800;font-size:19px;white-space:nowrap}
+.od .rt{color:var(--red);font-weight:600}
+.od .bt{color:var(--blue);font-weight:600}
+.al>div{display:grid;gap:10px}
+button#follow[aria-pressed=true]{background:var(--sign);border-color:var(--sign);color:var(--signink);font-weight:800}
+button#follow[aria-pressed=true]::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:#c81e2a;margin-right:8px;vertical-align:1px}
+.now{display:flex;flex-wrap:wrap;gap:8px;padding-top:12px}
+.now:empty{display:none}
+.now button{height:36px;font-size:15px;border-width:1px;padding:0 12px}
+.now button b{font-weight:800;margin-left:6px}
+.now .run{border-color:var(--red);color:var(--red)}
+.now .q{border-color:var(--ink)}
+.now .done{opacity:.55}
+.ctrl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:14px;padding:10px 12px;border:2px dashed var(--ink);border-radius:12px}
+.ctrl[hidden]{display:none}
+.ctrl .cf{font-weight:800;margin-right:6px}
+.ctrl .cf span{font-weight:400;color:var(--mute)}
+.ctrl button.danger{border-color:var(--red);color:var(--red)}
+.ctrl button.danger:not(:disabled):hover{background:var(--red);color:#fff}
+.ctrl .cmsg{font-size:15px;color:var(--mute)}
+.ctrl .cmsg.err{color:var(--red);font-weight:600}
+.keys{color:var(--mute);font-size:14px;padding-bottom:24px}
+@media(max-width:760px){
+.alls{grid-template-columns:minmax(0,1fr)}
+.low{grid-template-columns:minmax(0,1fr)}
+.od{grid-template-columns:auto auto minmax(0,1fr)}
+.od .rt,.od .bt{grid-column:1/-1}
+.ctl{display:grid;grid-template-columns:auto minmax(0,1fr) auto;width:100%}
+#follow{grid-column:1/3}
+}
 </style>
 </head>
 <body>
-<main>
-<h1>Event announcer</h1>
-<p>Pick an event, or go straight to <code>/&lt;event code&gt;</code>.</p>
-<div id="list">Loading events…</div>
-</main>
+<div class="wrap">
+<div class="top">
+<div class="brand"><span id="bt"></span> <span>announcer</span></div>
+<div class="ctl">
+<button id="prev" aria-label="Previous match">◀ Prev</button>
+<select id="pick" aria-label="Jump to match"></select>
+<button id="next" class="go" aria-label="Next match">Next ▶</button>
+<button id="follow" aria-pressed="true" title="Jump to the match on the field automatically">Follow live</button>
+<select id="fld" aria-label="Field filter"></select>
+</div>
+</div>
+<div class="now" id="now" aria-label="Matches on the fields now"></div>
+<div class="mh"><div class="mname"><mark id="mn"></mark></div><div class="meta" id="meta"></div><div class="status" id="st"></div></div>
+<div class="ctrl" id="ctrl" hidden>
+<span class="cf" id="cfield"></span>
+<button data-a="load">Load on field</button>
+<button data-a="start" class="go">Start</button>
+<button data-a="end">End period</button>
+<button data-a="abort" class="danger">Abort</button>
+<button data-a="clear">Clear field</button>
+<span class="cmsg" id="cmsg" role="status" aria-live="polite"></span>
+</div>
+<div class="alls">
+<section class="al r"><h2><span>Red alliance<span id="rseed"></span></span> <b id="rs"></b></h2><div id="red"></div></section>
+<section class="al b"><h2><span>Blue alliance<span id="bseed"></span></span> <b id="bs"></b></h2><div id="blue"></div></section>
+</div>
+<div class="low">
+<div class="box"><h3>Last result</h3><div id="last"></div></div>
+<div class="box"><h3>On deck</h3><div id="deck"></div></div>
+</div>
+<p class="keys">Keys: → or space for next, ← for previous. Moving by hand pauses Follow live. On the tournament network (publisher run with --serve) Follow live tracks the match loaded on each field within a few seconds; online it follows the first unscored match. <a id="mlink" href="https://results.blackmathnerd.app/">Match list</a></p>
+</div>
 <script>
-{
-const RES="https://results.blackmathnerd.app/";
-const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-fetch(RES+"events.json",{cache:"no-store"}).then(r=>r.json()).then(list=>{
-  list=(list||[]).slice().sort((a,b)=>String(b.date).localeCompare(String(a.date)));
-  document.getElementById("list").innerHTML=list.length?list.map(e=>`<a class="ev" href="/${encodeURIComponent(e.code||e.slug)}"><b>${esc(e.title)}</b><code>${esc(e.code||e.slug)}</code><span class="st">${esc([e.sub,e.date,e.status=="final"?"Final results":"Live"].filter(Boolean).join(" · "))}</span></a>`).join(""):"No events yet.";
-}).catch(()=>{document.getElementById("list").textContent="Couldn't load the event list."});
+window.RESULTS_ORIGIN = "https://results.blackmathnerd.app/";
+function showList() {
+  var st = document.createElement("style");
+  st.textContent = ".evl{max-width:760px;margin:0 auto;padding:40px max(16px,4vw)}.evl h1{font-size:clamp(32px,5vw,44px);line-height:1.05;margin:0 0 6px;letter-spacing:-.02em}.evl p{color:var(--mute);margin:0 0 24px}.evl a.ev{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 16px;padding:14px 16px;border:2px solid var(--ink);border-radius:12px;margin-bottom:12px;color:var(--ink);text-decoration:none}.evl a.ev:hover,.evl a.ev:focus-visible{background:color-mix(in srgb,var(--sign) 30%,var(--bg));outline:none}.evl a.ev b{font-size:20px;font-weight:800}.evl a.ev span{color:var(--mute);font-size:15px;grid-column:1/-1}.evl a.ev code{font:800 15px Overpass,sans-serif;align-self:center;white-space:nowrap}";
+  document.head.appendChild(st);
+  document.title = "Event Announcer";
+  var m = document.createElement("main"); m.className = "evl";
+  m.innerHTML = "<h1>Event announcer</h1><p>Pick an event, or go straight to /&lt;event code&gt;.</p><div id=\"evlist\">Loading events\u2026</div>";
+  document.body.replaceChildren(m);
+  var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]; }); };
+  fetch(RESULTS_ORIGIN + "events.json", {cache: "no-store"}).then(function (r) { return r.json(); }).then(function (list) {
+    list = (list || []).slice().sort(function (a, b) { return String(b.date).localeCompare(String(a.date)); });
+    document.getElementById("evlist").innerHTML = list.length ? list.map(function (e) {
+      var k = e.code || e.slug;
+      return '<a class="ev" href="/' + encodeURIComponent(k) + '"><b>' + esc(e.title) + '</b><code>' + esc(k) + '</code><span>' +
+        esc([e.sub, e.date, e.status == "final" ? "Final results" : "Live"].filter(Boolean).join(" \u00b7 ")) + '</span></a>';
+    }).join("") : "No events yet.";
+  }).catch(function () { document.getElementById("evlist").textContent = "Couldn't load the event list."; });
 }
+(function () {
+  var raw = location.pathname.replace(/^\/+|\/+$/g, "").split("/")[0];
+  var key = decodeURIComponent(raw || "").toLowerCase();
+  function fail(msg) {
+    var d = document.createElement("div");
+    d.style.cssText = "font:18px/1.5 system-ui,sans-serif;padding:40px 20px;max-width:640px;margin:auto";
+    d.textContent = msg + " ";
+    var a = document.createElement("a"); a.href = "/"; a.textContent = "All events"; d.appendChild(a);
+    document.body.replaceChildren(d);
+  }
+  if (!key) { showList(); return; }
+  fetch(RESULTS_ORIGIN + "events.json", {cache: "no-store"}).then(function (r) { return r.json(); }).then(function (list) {
+    var e = (list || []).find(function (x) {
+      return [x.code, x.id, x.slug].some(function (v) { return v && String(v).toLowerCase() === key; });
+    });
+    if (!e) { fail("No event found for “" + decodeURIComponent(raw) + "”."); return; }
+    var base = RESULTS_ORIGIN + e.slug + "/";
+    var s = document.createElement("script");
+    s.src = base + "schedule.js";
+    s.onload = function () {
+      window.R1R.load = function (cb) {
+        fetch(base + "data.json?t=" + Date.now(), {cache: "no-store"})
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (d) { cb(d || {}); }).catch(function () { cb({}); });
+      };
+      var a = document.getElementById("mlink"); if (a) a.href = base;
+      if (e.code && raw !== e.code) history.replaceState(null, "", "/" + e.code + location.hash);
+      window.__boot();
+    };
+    s.onerror = function () { fail("Couldn't load this event's schedule."); };
+    document.head.appendChild(s);
+  }).catch(function () { fail("Couldn't load the event list. Check the connection and reload."); });
+})();
+</script>
+<script>
+window.__boot=function(){
+const R=window.R1R,FIELDS=R.fields,M=R.matches,esc=R.esc;
+const $=id=>document.getElementById(id);
+let D={},field=-1,cur=0,follow=true,LIVE=null;
+const HASH0=location.hash.length>1;
+try{follow=localStorage.getItem("r1r-ann-follow")!=="0"}catch(e){}
+$("bt").textContent=(R.event||{}).title||"Event";document.title=((R.event||{}).title||"Event")+" Announcer";
+try{field=+(localStorage.getItem("r1r-ann-field")??-1)}catch(e){}
+const list=()=>M.map((m,i)=>i).filter(i=>field<0||M[i].f==field);
+const sc=id=>(D.scores||{})[id];
+const team=t=>(D.teams||{})[t]||{};
+const rec=t=>(D.alliance||[]).find(x=>x.team==t);
+const card=t=>{const k=team(t),r=rec(t);return `<div class="tm"><div class="num">${esc(t)}</div>${k.name?`<div class="nm">${esc(k.name)}</div>`:""}${k.org||k.city?`<div class="org">${esc([k.org,k.city].filter(Boolean).join(" · "))}</div>`:""}${r&&r.n>0?`<div class="rec"><span>Rank <b>${esc(r.rank)}</b></span><span>Record <b>${esc(r.w)}-${esc(r.l)}-${esc(r.t)}</b></span><span>Avg <b>${esc(r.avg)}</b></span></div>`:""}</div>`};
+function show(){
+const L=list();if(!L.length)return;
+if(!L.includes(cur))cur=L.find(i=>i>=cur)??L[0];
+const m=M[cur],s=sc(m.id),pos=L.indexOf(cur);
+$("mn").textContent=m.id;
+$("meta").innerHTML=`${esc(FIELDS[m.f]||"")}${m.elim?` <span>· ${esc(RL[m.round]||m.round)}</span>`:""}${m.time?` <span>· ${esc(m.time)}</span>`:""}`;
+$("rseed").textContent=m.elim&&m.rs?` · Seed ${m.rs}`:"";$("bseed").textContent=m.elim&&m.bs?` · Seed ${m.bs}`:"";
+const lv=liveFor(m.id);
+$("st").textContent=lv?{running:"On the field now",queued:"Queued on the field",done:"Just finished"}[lv.state]:(s?"Scored":"Not scored yet");
+paintNow();paintCtrl();
+const tbd=`<div class="tm"><div class="nm">To be decided</div><div class="org">Filled in when the earlier round finishes</div></div>`;
+$("red").innerHTML=m.red.length?m.red.map(card).join(""):tbd;
+$("blue").innerHTML=m.blue.length?m.blue.map(card).join(""):tbd;
+$("rs").textContent=s?s.r:"";$("bs").textContent=s?s.b:"";
+const prevScored=L.slice(0,pos).reverse().map(i=>M[i]).find(x=>sc(x.id))||null;
+const ls=prevScored&&sc(prevScored.id);
+$("last").innerHTML=ls?`<div class="res">${esc(prevScored.id)}: <span class="rr">Red ${esc(ls.r)}</span> · <span class="bb">Blue ${esc(ls.b)}</span></div><div class="small">${ls.r==ls.b?"Tie":(ls.r>ls.b?"Red":"Blue")+" wins"} · ${esc((ls.r>=ls.b?prevScored.red:prevScored.blue).join(" & "))}</div>`:`<div class="small">No scored matches yet.</div>`;
+$("deck").innerHTML=L.slice(pos+1,pos+4).map(i=>{const x=M[i];return `<div class="od"><b>${esc(x.id)}</b><span>${esc(x.time)}</span><span class="small">${esc(FIELDS[x.f])}</span><span class="rt">${esc(x.red.join("  "))}</span><span class="bt">${esc(x.blue.join("  "))}</span></div>`}).join("")||`<div class="small">Last match of the list.</div>`;
+$("prev").disabled=pos<=0;$("next").disabled=pos>=L.length-1;
+$("pick").value=String(cur);
+if(location.hash!="#"+slug(m.id))history.replaceState(null,"","#"+slug(m.id));
+try{localStorage.setItem("r1r-ann-cur",cur)}catch(e){}
+}
+function setFollow(v){follow=v;$("follow").setAttribute("aria-pressed",String(v));try{localStorage.setItem("r1r-ann-follow",v?"1":"0")}catch(e){}}
+function manual(){if(follow)setFollow(false)}
+const idx=name=>M.findIndex(m=>m.id==name);
+const liveRows=()=>LIVE?(LIVE.fields||[]).filter(x=>field<0||FIELDS.indexOf(x.field)==field):[];
+const liveFor=name=>liveRows().find(x=>x.match==name)||null;
+function target(){
+const rows=liveRows().map(x=>({...x,i:idx(x.match)})).filter(x=>x.i>=0);
+const run=rows.filter(x=>x.state=="running").sort((a,b)=>b.i-a.i)[0];
+if(run)return run.i;
+const q=rows.filter(x=>x.state=="queued").sort((a,b)=>a.i-b.i)[0];
+if(q)return q.i;
+const done=new Set(rows.filter(x=>x.state=="done").map(x=>x.i));
+const L=list();return L.find(i=>!sc(M[i].id)&&!done.has(i))??firstUnscored();
+}
+function track(){if(!follow)return;const t=target();if(t!=null&&t!=cur){cur=t;show()}}
+let CTRL=false;
+const probeCtrl=()=>fetch("/control/state",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(j=>{CTRL=!!(j&&Array.isArray(j.fields));paintCtrl()}).catch(()=>{CTRL=false;paintCtrl()});
+const SL={queued:"loaded, waiting to start",running:"running",done:"finished"};
+function ctrlInfo(){const m=M[cur];if(!m)return null;const field=FIELDS[m.f]||"";const row=(LIVE?(LIVE.fields||[]):[]).find(x=>x.field==field)||null;
+const here=!!row&&row.match==m.id;const pause=!!row&&row.state=="running"&&row.phase=="pause";return{m,field,row,here,pause}}
+function paintCtrl(){const c=$("ctrl");c.hidden=!CTRL;if(!CTRL)return;const i=ctrlInfo();if(!i)return;const{m,field,row,here,pause}=i;
+$("cfield").innerHTML=`${esc(field)}: <span>${row&&row.match?esc(row.match)+" "+esc(pause?"between periods":SL[row.state]||row.state):"empty"}</span>`;
+const st=row?row.state:"empty",en={
+load:!(st=="running")&&!(here&&st=="queued"),
+start:here&&(st=="queued"||pause),
+end:here&&st=="running"&&!pause,
+abort:here&&(st=="queued"||st=="running"),
+clear:!!row&&(st=="done"||st=="queued")};
+c.querySelectorAll("button[data-a]").forEach(b=>{b.disabled=!en[b.dataset.a]});
+c.querySelector('[data-a="start"]').textContent=pause?"Start next period":"Start";
+c.querySelector('[data-a="load"]').textContent=`Load ${m.id} on ${field}`}
+async function control(a){const i=ctrlInfo();if(!i)return;const{m,field,row}=i;
+if(a=="abort"&&!confirm(`Abort ${m.id} on ${field}? The match stops immediately.`))return;
+if(a=="load"&&row&&row.match&&row.match!=m.id&&row.state=="queued"&&!confirm(`${row.match} is loaded on ${field}. Replace it with ${m.id}?`))return;
+let pin=null;try{pin=sessionStorage.getItem("r1r-pin")}catch(e){}
+if(!pin){pin=prompt("Match control PIN");if(!pin)return}
+const msg=$("cmsg");msg.className="cmsg";msg.textContent="Sending…";
+try{const r=await fetch("/control/"+a,{method:"POST",headers:{"Content-Type":"application/json","X-Control-Pin":pin},body:JSON.stringify({field,match:m.id})});
+const j=await r.json().catch(()=>({}));
+if(r.ok){try{sessionStorage.setItem("r1r-pin",pin)}catch(e){}msg.textContent=j.message||"Done."}
+else{if(r.status==401){try{sessionStorage.removeItem("r1r-pin")}catch(e){}}msg.className="cmsg err";msg.textContent=j.error||("Failed ("+r.status+")")}}
+catch(e){msg.className="cmsg err";msg.textContent="Couldn't reach the publisher."}
+setTimeout(pollLive,400);setTimeout(pollLive,1500)}
+function paintNow(){const rows=LIVE?(LIVE.fields||[]):[];$("now").innerHTML=rows.filter(x=>x.match).map(x=>`<button class="${x.state=="running"?"run":x.state=="queued"?"q":"done"}" data-m="${esc(x.match)}">${esc(x.field)}<b>${esc(x.match)}</b>&nbsp;${x.state=="running"?"running":x.state=="queued"?"queued":"done"}</button>`).join("")}
+function step(d){manual();const L=list(),p=L.indexOf(cur);const n=L[Math.max(0,Math.min(L.length-1,p+d))];if(n!=null){cur=n;show()}}
+function firstUnscored(){const L=list();return L.find(i=>!sc(M[i].id))??L[L.length-1]}
+const slug=x=>String(x).replace(/[^A-Za-z0-9]+/g,"-");
+const RL={R32:"Round of 32",R16:"Round of 16",QF:"Quarterfinals",SF:"Semifinals",F:"Finals"};
+function fillPick(){$("pick").innerHTML=M.map((m,i)=>`<option value="${i}">${esc(m.id)} · ${esc(m.time||RL[m.round]||"")} · ${esc(FIELDS[m.f]||"")}</option>`).join("");$("pick").value=String(cur)}
+function mergeElims(){let added=false;for(const e of (D.elims||[])){const o={id:e.id,time:"",min:99999,f:Math.max(0,FIELDS.indexOf(e.field)),red:e.red||[],blue:e.blue||[],elim:true,round:e.round,rs:e.rs,bs:e.bs};const i=M.findIndex(m=>m.id==e.id);if(i<0){M.push(o);added=true}else Object.assign(M[i],o)}if(added)fillPick()}
+fillPick();
+$("fld").innerHTML=[["All fields",-1],...FIELDS.map((f,i)=>[f,i])].map(([n,i])=>`<option value="${i}">${esc(n)}</option>`).join("");
+$("fld").value=String(field);
+$("prev").addEventListener("click",()=>step(-1));
+$("next").addEventListener("click",()=>step(1));
+$("follow").addEventListener("click",()=>{setFollow(!follow);track();show()});
+$("now").addEventListener("click",e=>{const b=e.target.closest("[data-m]");if(!b)return;const i=idx(b.dataset.m);if(i>=0){manual();cur=i;show()}});
+$("pick").addEventListener("change",e=>{manual();cur=+e.target.value;show()});
+$("fld").addEventListener("change",e=>{field=+e.target.value;try{localStorage.setItem("r1r-ann-field",field)}catch(x){}track();show()});
+document.addEventListener("keydown",e=>{if(e.target.closest("select"))return;if(e.key=="ArrowRight"||e.key==" "){e.preventDefault();step(1)}else if(e.key=="ArrowLeft"){e.preventDefault();step(-1)}});
+const fromHash=()=>{const h=decodeURIComponent(location.hash.slice(1)).toUpperCase();const i=M.findIndex(m=>slug(m.id).toUpperCase()==h);if(i>=0){cur=i;return true}return false};
+window.addEventListener("hashchange",()=>{const before=cur;if(fromHash()&&cur!=before){manual();show()}});
+let first=true;
+const pull=()=>R.load(d=>{D=d;mergeElims();if(first){first=false;if(HASH0&&fromHash())setFollow(false);else{let saved=null;try{saved=localStorage.getItem("r1r-ann-cur")}catch(e){}cur=saved!=null&&M[+saved]?+saved:firstUnscored()}}track();show()});
+$("ctrl").addEventListener("click",e=>{const b=e.target.closest("button[data-a]");if(b&&!b.disabled)control(b.dataset.a)});
+probeCtrl();setInterval(probeCtrl,30000);
+const pollLive=()=>fetch("live.json?t="+Date.now(),{cache:"no-store"}).then(r=>r.ok?r.json():null).then(j=>{LIVE=j&&j.updated&&Date.now()-Date.parse(j.updated)<90000?j:null}).catch(()=>{LIVE=null}).then(()=>{track();if(!first)show()});
+setFollow(follow);
+pull();pollLive();
+setInterval(pull,60000);
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState=="visible"){pull();pollLive()}});
+setInterval(pollLive,5000);
+};
 </script>
 </body>
 </html>
