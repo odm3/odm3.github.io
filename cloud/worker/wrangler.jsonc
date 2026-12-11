@@ -14,7 +14,7 @@
   "observability": { "enabled": true },
   // Feature flag. "off": machines need approval on the admin page. "on": approval in the event's C2 is the
   // authorization (first C2 to publish an event claims it). Change here and push to switch.
-  "vars": { "CLAIMS": "off" }
+  "vars": { "CLAIMS": "on" }
   // Secret (set once, never committed):  npx wrangler secret put ADMIN_TOKEN
   // or Cloudflare dashboard -> Workers & Pages -> dmvrise-api -> Settings -> Variables and Secrets
 }
