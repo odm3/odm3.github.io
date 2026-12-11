@@ -2,6 +2,12 @@
   var invoke = window.__TAURI__ ? window.__TAURI__.core.invoke : function () { return Promise.reject(new Error("not in the app")); };
   var $ = function (id) { return document.getElementById(id); };
   var S = {};
+  if (/Mac/.test(navigator.userAgent)) {
+    $("autostartLabel").textContent = "Start at login";
+    $("closeHint").textContent = "Closing this window keeps it running in the menu bar.";
+  } else if (!/Windows/.test(navigator.userAgent)) {
+    $("autostartLabel").textContent = "Start at login";
+  }
   var ago = function (t) {
     if (!t) return "not yet";
     var s = Math.round((Date.now() - Date.parse(t)) / 1000);

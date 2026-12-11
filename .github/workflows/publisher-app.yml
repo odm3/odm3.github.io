@@ -56,8 +56,43 @@ jobs:
           prerelease: true
           make_latest: false
           body: |
-            Latest Windows build of the Event Results Publisher, built from ${{ github.sha }}.
+            Latest build of the Event Results Publisher.
+            Windows
             - Installer (no admin needed): the -setup.exe file
-            - Portable: run the (portable).exe directly, e.g. from a USB stick
-            Not code-signed yet: Windows SmartScreen shows "Windows protected your PC" -> More info -> Run anyway.
+            - Portable: the portable .exe, runs directly (e.g. from a USB stick)
+            - Not code-signed yet: "Windows protected your PC" -> More info -> Run anyway.
+            Mac (Apple Silicon and Intel, macOS 11+)
+            - The .dmg: open it and drag the app to Applications. Or the .app.zip.
+            - Not signed yet: the first open is blocked. Open System Settings > Privacy & Security, scroll down, click "Open Anyway" next to Event Results Publisher, then confirm.
+          files: out/*
+
+  macos:
+    name: Mac app
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache-workspaces: app
+          target: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Build (universal, unsigned)
+        working-directory: app/desktop
+        run: npx --yes @tauri-apps/cli@2 build --ci --target universal-apple-darwin --bundles app,dmg
+      - name: Collect files
+        run: |
+          mkdir -p out
+          B=app/target/universal-apple-darwin/release/bundle
+          cp "$B"/dmg/*.dmg out/
+          ditto -c -k --keepParent "$B/macos/Event Results Publisher.app" "out/Event Results Publisher (Mac).app.zip"
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: event-results-publisher-mac
+          path: out/*
+      - name: Add to the download page
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: publisher-latest
+          prerelease: true
+          make_latest: false
           files: out/*

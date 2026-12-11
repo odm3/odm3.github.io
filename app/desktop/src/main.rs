@@ -1,5 +1,5 @@
 // Event Results Publisher: a small window and tray icon around the publisher in c2pub-core.
-// Closing the window keeps it running in the tray; it starts with Windows (minimised) once installed.
+// Closing the window keeps it running in the tray / menu bar; it starts at login (minimised) once installed.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use c2pub_core::{Shared, Status};
@@ -139,6 +139,13 @@ fn main() {
             get_autostart,
             set_autostart
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running the publisher");
+        .build(tauri::generate_context!())
+        .expect("error while starting the publisher")
+        .run(|_app, _event| {
+            // macOS: clicking the Dock icon brings the (hidden) window back
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                show(_app);
+            }
+        });
 }

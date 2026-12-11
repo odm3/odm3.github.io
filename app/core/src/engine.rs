@@ -211,6 +211,17 @@ fn hostname() -> String {
             }
         }
     }
+    // macOS/Linux GUI apps usually don't get HOSTNAME; ask the system
+    #[cfg(target_os = "macos")]
+    let cmd: (&str, Vec<&str>) = ("scutil", vec!["--get", "ComputerName"]);
+    #[cfg(not(target_os = "macos"))]
+    let cmd: (&str, Vec<&str>) = ("hostname", vec![]);
+    if let Ok(out) = std::process::Command::new(cmd.0).args(&cmd.1).output() {
+        let h = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if out.status.success() && !h.is_empty() {
+            return h;
+        }
+    }
     "C2 computer".into()
 }
 
@@ -223,7 +234,13 @@ fn keep_awake() {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn keep_awake() {
+    // caffeinate exits by itself when this app does (-w <pid>)
+    let _ = std::process::Command::new("caffeinate").args(["-i", "-w", &std::process::id().to_string()]).spawn();
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn keep_awake() {}
 
 /// Start the publisher threads. `dir` holds config.json, publisher.log and a copy of what was uploaded.
