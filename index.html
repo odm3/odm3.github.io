@@ -71,6 +71,9 @@ main{padding-bottom:48px}
 .m.hide{display:none}
 .empty{padding:30px 0;color:var(--mute);display:none}
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.rkt td.n,.rkt th.n{white-space:nowrap}
+.sm{display:none}
 th{text-align:left;font-size:14px;color:var(--mute);font-weight:600;padding:8px 8px;border-bottom:2px solid var(--ink)}
 td{padding:10px 8px;border-bottom:1px solid var(--rule)}
 th.n,td.n{text-align:right;white-space:nowrap}
@@ -126,6 +129,16 @@ footer a{color:var(--ink)}
 .find{max-width:none;flex-basis:100%}
 td,th{padding:8px 4px}
 .hide-s{display:none}
+.rkt td,.rkt th{padding:8px 3px;font-size:14px}
+.rkt .rk{font-size:16px}
+.rkt .nm{font-size:12px}
+.rkt th:first-child,.rkt td:first-child{padding-left:0}
+.lg{display:none}
+.sm{display:inline}
+}
+@media(max-width:380px){
+.rkt td,.rkt th{padding:8px 2px;font-size:13px}
+.rkt .rk{font-size:15px}
 }
 </style>
 </head>
@@ -158,7 +171,7 @@ td,th{padding:8px 4px}
 </section>
 <section class="view" id="v-rankings">
 <h2 class="sec">Alliance rankings <span id="rk-note"></span></h2>
-<div class="scroll"><table><thead id="rk-h"></thead><tbody id="rk"></tbody></table></div>
+<div class="scroll"><table class="rkt"><thead id="rk-h"></thead><tbody id="rk"></tbody></table></div>
 <ul class="legend" id="rk-legend" hidden>
 <li><b>RP</b> ranking points per match: 2 for a win, 1 for a tie, plus any autonomous and endgame ranking points (manual 5.5, 5.5.3).</li>
 <li><b>AP</b> autonomous ranking points per match: 1 when the alliance ends autonomous with at least 3 cups and 4 halfpins scored across at least 2 goals and its alliance zone roller showing its color (5.5.1).</li>
@@ -386,11 +399,11 @@ const tr=(cls,cells)=>`<tr class="${cls}">${cells}</tr>`;
 const tcell=t=>`<td class="tn"><button data-t="${esc(t)}">${esc(t)}</button><span class="nm">${esc(nm(t))}</span></td>`;
 const A=D.alliance||[];
 rpCalc();const hasRP=HASRP;
-$("rk-h").innerHTML=hasRP?`<tr><th>Rank</th><th>Team</th><th class="n">W-L-T</th><th class="n" title="Average ranking points per match">RP</th><th class="n" title="Average autonomous ranking points">AP</th><th class="n" title="Average endgame ranking points">EP</th><th class="n hide-s">Avg score</th><th class="n hide-s">Played</th></tr>`
-:`<tr><th>Rank</th><th>Team</th><th class="n">W-L-T</th><th class="n">Avg score</th><th class="n hide-s">Played</th></tr>`;
+const H=(l,sm,t)=>`<th class="n"${t?` title="${t}"`:""}><span class="lg">${l}</span><span class="sm">${sm}</span></th>`;
+$("rk-h").innerHTML=`<tr><th>Rank</th><th>Team</th>${H("W-L-T","W-L-T")}`+(hasRP?H("RP","RP","Average ranking points per match")+H("AP","AP","Average autonomous ranking points per match")+H("EP","EP","Average endgame ranking points per match"):"")+H("Avg score","Avg","Average score")+H("Played","Pld","Qualification matches played")+`</tr>`;
 $("rk-legend").hidden=!hasRP;
 const f2=v=>v==null?"–":Number(v).toFixed(2);
-$("rk").innerHTML=A.length?A.map(x=>tr(x.team==team?"me":"",`<td class="rk">${esc(x.rank)}</td>${tcell(x.team)}<td class="n">${esc(x.w)}-${esc(x.l)}-${esc(x.t)}</td>`+(hasRP?`<td class="n"><b>${f2(rpv(x,"rp"))}</b></td><td class="n">${f2(rpv(x,"ap"))}</td><td class="n">${f2(rpv(x,"ep"))}</td>`:"")+`<td class="n${hasRP?" hide-s":""}">${esc(x.avg)}</td><td class="n hide-s">${esc(x.n)}</td>`)).join(""):`<tr><td colspan="8">Rankings appear after the first qualification scores are committed.</td></tr>`;
+$("rk").innerHTML=A.length?A.map(x=>tr(x.team==team?"me":"",`<td class="rk">${esc(x.rank)}</td>${tcell(x.team)}<td class="n">${esc(x.w)}-${esc(x.l)}-${esc(x.t)}</td>`+(hasRP?`<td class="n"><b>${f2(rpv(x,"rp"))}</b></td><td class="n">${f2(rpv(x,"ap"))}</td><td class="n">${f2(rpv(x,"ep"))}</td>`:"")+`<td class="n">${esc(x.avg)}</td><td class="n">${esc(x.n)}</td>`)).join(""):`<tr><td colspan="8">Rankings appear after the first qualification scores are committed.</td></tr>`;
 $("rk-note").textContent=A.some(x=>x.n>0)?"":"· no qualification matches scored yet";
 const S=D.solo||[];
 const best=(v,n,at)=>`${esc(v)}`+(v>0&&(n!=null||at)?`<span class="when">${n!=null?"("+esc(n)+")":""}${at?" "+esc(hm(at)):""}</span>`:"");
