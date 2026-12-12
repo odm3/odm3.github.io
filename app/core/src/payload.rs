@@ -85,7 +85,10 @@ pub fn build(c2: &C2, cache: &mut ScoreCache, seeded: &Map<String, Value>, award
         let res = match cache.by_id.get(&id) {
             Some((k, r)) if *k == key => r.clone(),
             _ => {
-                let prev = seeded.get(&name).filter(|p| p["u"] == key && !key.is_null());
+                // reuse a score published earlier only if it already carries the ranking-point flags (or C2 had none)
+                let prev = seeded
+                    .get(&name)
+                    .filter(|p| p["u"] == key && !key.is_null() && (p.get("ra").is_some() || p.get("nf").is_some()));
                 let r = if let Some(p) = prev {
                     Some(p.clone())
                 } else {
@@ -101,7 +104,42 @@ pub fn build(c2: &C2, cache: &mut ScoreCache, seeded: &Map<String, Value>, award
                             by.insert(s(x, "group").to_string(), x["score"].clone());
                         }
                         match (by.get("Red"), by.get("Blue")) {
-                            (Some(r), Some(b)) => Some(json!({"r": r, "b": b, "u": key})),
+                            (Some(r), Some(b)) => {
+                                let mut o = json!({"r": r, "b": b, "u": key});
+                                // Autonomous / endgame ranking points C2 awarded each alliance (Pinnacle manual 5.5.1, 5.5.2)
+                                // wherever C2 puts the scoring details (top level or one object down)
+                                let det = if sc.get("redArp").is_some() {
+                                    sc.clone()
+                                } else {
+                                    sc.as_object()
+                                        .and_then(|o| o.values().find(|d| d.get("redArp").is_some()).cloned())
+                                        .unwrap_or(Value::Null)
+                                };
+                                let flag = |k: &str| -> Option<bool> {
+                                    let v = det.get(k)?;
+                                    v.get("value").unwrap_or(v).as_bool()
+                                };
+                                if let (Some(ra), Some(ba)) = (flag("redArp"), flag("blueArp")) {
+                                    o["ra"] = json!(ra);
+                                    o["ba"] = json!(ba);
+                                    o["re"] = json!(flag("redErp").unwrap_or(false));
+                                    o["be"] = json!(flag("blueErp").unwrap_or(false));
+                                } else {
+                                    o["nf"] = json!(true);
+                                }
+                                // teams that don't count toward ranking in this match (no-show, disqualified)
+                                let x: Vec<Value> = m["teams"]
+                                    .as_array()
+                                    .into_iter()
+                                    .flatten()
+                                    .filter(|t| t["contributesToRanking"].as_bool() == Some(false))
+                                    .map(|t| json!(id_str(&t["team"])))
+                                    .collect();
+                                if !x.is_empty() {
+                                    o["x"] = json!(x);
+                                }
+                                Some(o)
+                            }
                             _ => None,
                         }
                     } else {

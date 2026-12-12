@@ -212,11 +212,14 @@ const byId=Object.fromEntries(M.map(m=>[m.id,m]));
 const sc=id=>(D.scores||{})[id];
 const nm=t=>(D.teams||{})[t]?.name||"";
 const rec=t=>(D.alliance||[]).find(x=>x.team==t);
-// RP / AP / EP from Competition Control's own ranking statistics (names matched loosely; averages per match)
-const RPK={rp:[/^averageRankingPoints$/i,/average.*rank.*point/i,/^rankingPoints$/i,/^rankPoints$/i,/rank.*point/i],
- ap:[/average.*auto.*rank/i,/auto.*rank.*point/i,/^averageAuto.*point/i,/auto.*bonus/i],
- ep:[/average.*end.*game.*rank/i,/end.*game.*rank.*point/i,/^averageEnd.*game/i,/end.*game.*point/i]};
-function rpv(x,w){const st=x.stats||{},ks=Object.keys(st);for(const re of RPK[w]){const k=ks.find(k=>re.test(k)&&(w!="rp"||!/auto|end.*game|win/i.test(k)));if(k!=null){const v=+st[k];return /average|avg|per/i.test(k)||!(x.n>0)?v:v/x.n}}return null}
+// RP / AP / EP worked out from the committed qualification scores the way the Pinnacle manual 5.5 defines them:
+// win 2, tie 1, plus the autonomous (ra/ba) and endgame (re/be) ranking points C2 recorded for each alliance.
+let RPT={},HASRP=false;
+function rpCalc(){RPT={};HASRP=false;for(const m of Q){const s=sc(m.id);if(!s)continue;if(typeof s.ra=="boolean")HASRP=true;else continue;
+ const x=new Set(s.x||[]);
+ for(const [al,ap,ep,me,op] of [[m.red,s.ra,s.re,s.r,s.b],[m.blue,s.ba,s.be,s.b,s.r]])for(const tm of al){if(x.has(tm))continue;
+  const o=RPT[tm]||(RPT[tm]={n:0,rp:0,ap:0,ep:0});const a=ap?1:0,e=ep?1:0;o.n++;o.ap+=a;o.ep+=e;o.rp+=(me>op?2:me==op?1:0)+a+e}}}
+const rpv=(x,w)=>{const o=RPT[x.team];return o&&o.n?o[w]/o.n:null};
 const hm=at=>new Date(at).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});
 function paintScores(){
 rows.forEach(el=>{const s=sc(el.dataset.i);const [r,b]=el.querySelectorAll(".al");
@@ -229,7 +232,7 @@ PREV.ready=true;paintLive();
 const tr=(cls,cells)=>`<tr class="${cls}">${cells}</tr>`;
 const tcell=t=>`<td class="tn"><button data-t="${esc(t)}">${esc(t)}</button><span class="nm">${esc(nm(t))}</span></td>`;
 const A=D.alliance||[];
-const hasRP=A.some(x=>rpv(x,"rp")!=null);
+rpCalc();const hasRP=HASRP;
 $("rk-h").innerHTML=hasRP?`<tr><th>Rank</th><th>Team</th><th class="n">W-L-T</th><th class="n" title="Average ranking points per match">RP</th><th class="n" title="Average autonomous ranking points">AP</th><th class="n" title="Average endgame ranking points">EP</th><th class="n hide-s">Avg score</th><th class="n hide-s">Played</th></tr>`
 :`<tr><th>Rank</th><th>Team</th><th class="n">W-L-T</th><th class="n">Avg score</th><th class="n hide-s">Played</th></tr>`;
 $("rk-legend").hidden=!hasRP;

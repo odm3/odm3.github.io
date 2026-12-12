@@ -258,7 +258,11 @@ function cleanData(d) {
   const scores = {};
   for (const [k, v] of Object.entries(obj(d.scores)).slice(0, 2000)) {
     const s = obj(v);
-    scores[str(k, 24)] = { r: int(s.r), b: int(s.b), ...(s.u ? { u: str(s.u, 40) } : {}) };
+    const o = { r: int(s.r), b: int(s.b), ...(s.u ? { u: str(s.u, 40) } : {}) };
+    // ranking points C2 awarded: autonomous (ra/ba) and endgame (re/be) per alliance; x = teams not counted
+    for (const f of ["ra", "ba", "re", "be", "nf"]) if (typeof s[f] === "boolean") o[f] = s[f];
+    if (Array.isArray(s.x)) o.x = s.x.slice(0, 4).map(team).filter(Boolean);
+    scores[str(k, 24)] = o;
   }
   const teams = {};
   for (const [k, v] of Object.entries(obj(d.teams)).slice(0, 500)) {

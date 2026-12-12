@@ -231,7 +231,7 @@ def build(c2, seeded=None):
         prev = seeded.get(m["name"])
         if cached and cached[0] == key:
             res = cached[1]
-        elif prev and prev.get("u") == key:
+        elif prev and prev.get("u") == key and ("ra" in prev or "nf" in prev):
             res = prev
             score_cache[m["id"]] = (key, res)
         else:
@@ -246,6 +246,19 @@ def build(c2, seeded=None):
                 by = {x.get("group"): x.get("score") for x in s.get("scores") or []}
                 if "Red" in by and "Blue" in by:
                     res = {"r": by["Red"], "b": by["Blue"], "u": key}
+                    # autonomous / endgame ranking points C2 awarded (Pinnacle manual 5.5.1, 5.5.2)
+                    det = s if "redArp" in s else next((v for v in s.values() if isinstance(v, dict) and "redArp" in v), {})
+                    def flag(k):
+                        v = det.get(k)
+                        v = v.get("value") if isinstance(v, dict) else v
+                        return v if isinstance(v, bool) else None
+                    if flag("redArp") is not None and flag("blueArp") is not None:
+                        res.update(ra=flag("redArp"), ba=flag("blueArp"), re=bool(flag("redErp")), be=bool(flag("blueErp")))
+                    else:
+                        res["nf"] = True
+                    x = [str(t.get("team")) for t in m.get("teams") or [] if t.get("contributesToRanking") is False]
+                    if x:
+                        res["x"] = x
             score_cache[m["id"]] = (key, res)
         if res:
             scores[m["name"]] = res
