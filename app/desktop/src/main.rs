@@ -156,7 +156,7 @@ fn main() {
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--minimized"])))
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
-        .setup(|app| {
+        .setup(move |app| {
             let dir = app.path().app_data_dir()?;
             let handle = app.handle().clone();
             let shared = c2pub_core::start(
