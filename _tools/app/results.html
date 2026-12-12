@@ -176,7 +176,7 @@ td,th{padding:8px 4px}
 <li><b>RP</b> ranking points per match: 2 for a win, 1 for a tie, plus any autonomous and endgame ranking points (manual 5.5, 5.5.3).</li>
 <li><b>AP</b> autonomous ranking points per match: 1 when the alliance ends autonomous with at least 3 cups and 4 halfpins scored across at least 2 goals and its alliance zone roller showing its color (5.5.1).</li>
 <li><b>EP</b> endgame ranking points per match: 1 when the alliance ends the match with a stack of at least 5 scored, visible halfpins of its color, at least one roller showing its color, and at least one robot touching an alliance loader (5.5.2).</li>
-<li>Ranked by average RP, then average AP, then average EP, then average win points, then a random draw (5.5). Order is Competition Control's.</li>
+<li>Ranked by average RP, then average AP, then average EP, then average win points, then a random draw (5.5). Order and W-L-T are Competition Control's, so a no-show or disqualification counts as the loss C2 recorded.</li>
 </ul>
 </section>
 <section class="view" id="v-solo">
@@ -232,7 +232,10 @@ function rpCalc(){RPT={};HASRP=false;for(const m of Q){const s=sc(m.id);if(!s)co
  const x=new Set(s.x||[]);
  for(const [al,ap,ep,me,op] of [[m.red,s.ra,s.re,s.r,s.b],[m.blue,s.ba,s.be,s.b,s.r]])for(const tm of al){if(x.has(tm))continue;
   const o=RPT[tm]||(RPT[tm]={n:0,rp:0,ap:0,ep:0});const a=ap?1:0,e=ep?1:0;o.n++;o.ap+=a;o.ep+=e;o.rp+=(me>op?2:me==op?1:0)+a+e}}}
-const rpv=(x,w)=>{const o=RPT[x.team];return o&&o.n?o[w]/o.n:null};
+// Wins, ties and matches come from Competition Control's own record, so a team marked no-show or disqualified
+// gets the loss C2 gave it even when its alliance won on the scoreboard; AP and EP come from the score flags.
+const rpv=(x,w)=>{const o=RPT[x.team];if(!o||!o.n)return null;const n=+x.n||o.n;
+ if(w=="rp"&&x.w!=null)return(2*(+x.w||0)+(+x.t||0)+o.ap+o.ep)/n;return o[w]/n};
 const hm=at=>new Date(at).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});
 function paintScores(){
 rows.forEach(el=>{const s=sc(el.dataset.i);const [r,b]=el.querySelectorAll(".al");
