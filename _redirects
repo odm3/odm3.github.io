@@ -3,3 +3,4 @@
 /announce/* / 302
 /cloud/* / 302
 /cloud / 302
+/announcer/:code /announcer/ 200

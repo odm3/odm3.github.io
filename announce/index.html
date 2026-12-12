@@ -128,12 +128,16 @@ var APP = "announcer";
 // On the *.pages.dev addresses everything (pages and data) comes from pages.dev, for networks whose
 // filters block blackmathnerd.app: data through the sites' own /data/ pass-through.
 var DEV = /\.pages\.dev$/.test(location.hostname);
+// The announcer is also served by the results site at /announcer/<code> (same app, one deploy).
+var ANNPATH = APP == "announcer" && /^\/announcer(\/|$)/.test(location.pathname);
 var EV = window.EV = {
   app: APP, ns: "",
   data: C.data || (DEV ? location.origin + "/data/" : PUB ? "https://data.blackmathnerd.app/" : location.origin + "/"),
   legacy: C.legacy != null ? C.legacy : (DEV ? "https://dmvrise-results.pages.dev/" : PUB ? "https://results.blackmathnerd.app/" : ""),
   results: C.results || (DEV ? "https://dmvrise-results.pages.dev/" : PUB ? "https://results.blackmathnerd.app/" : location.origin + "/"),
-  announcer: C.announcer || (DEV ? "https://dmvrise-announce.pages.dev/" : PUB ? "https://announcer.blackmathnerd.app/" : location.origin + "/announcer/"),
+  announcer: C.announcer || (!PUB ? location.origin + "/announcer/"
+    : APP == "results" || ANNPATH || DEV ? location.origin.replace("dmvrise-announce.", "dmvrise-results.") + "/announcer/"
+    : "https://announcer.blackmathnerd.app/"),
   liveUrl: function () { return "live.json"; }
 };
 EV.base = APP == "announcer" ? EV.announcer : EV.results;
@@ -252,7 +256,7 @@ function showList() {
 }
 
 var segs = location.pathname.split("/").filter(Boolean).map(decodeURIComponent);
-if (segs[0] == "announcer" && !PUB) segs.shift();
+if (segs[0] == "announcer") segs.shift();
 var key = (segs[0] || "").toLowerCase();
 function start() {
   if (!key || key == "index.html") { showList(); return; }

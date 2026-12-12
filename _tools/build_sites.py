@@ -41,12 +41,16 @@ var APP = "__APP__";
 // On the *.pages.dev addresses everything (pages and data) comes from pages.dev, for networks whose
 // filters block blackmathnerd.app: data through the sites' own /data/ pass-through.
 var DEV = /\.pages\.dev$/.test(location.hostname);
+// The announcer is also served by the results site at /announcer/<code> (same app, one deploy).
+var ANNPATH = APP == "announcer" && /^\/announcer(\/|$)/.test(location.pathname);
 var EV = window.EV = {
   app: APP, ns: "",
   data: C.data || (DEV ? location.origin + "/data/" : PUB ? "__DATA__" : location.origin + "/"),
   legacy: C.legacy != null ? C.legacy : (DEV ? "https://dmvrise-results.pages.dev/" : PUB ? "__RESULTS__" : ""),
   results: C.results || (DEV ? "https://dmvrise-results.pages.dev/" : PUB ? "__RESULTS__" : location.origin + "/"),
-  announcer: C.announcer || (DEV ? "https://dmvrise-announce.pages.dev/" : PUB ? "__ANNOUNCER__" : location.origin + "/announcer/"),
+  announcer: C.announcer || (!PUB ? location.origin + "/announcer/"
+    : APP == "results" || ANNPATH || DEV ? location.origin.replace("dmvrise-announce.", "dmvrise-results.") + "/announcer/"
+    : "__ANNOUNCER__"),
   liveUrl: function () { return "live.json"; }
 };
 EV.base = APP == "announcer" ? EV.announcer : EV.results;
@@ -165,7 +169,7 @@ function showList() {
 }
 
 var segs = location.pathname.split("/").filter(Boolean).map(decodeURIComponent);
-if (segs[0] == "announcer" && !PUB) segs.shift();
+if (segs[0] == "announcer") segs.shift();
 var key = (segs[0] || "").toLowerCase();
 function start() {
   if (!key || key == "index.html") { showList(); return; }
@@ -249,8 +253,13 @@ def build_app(name, app, origins):
 def build(origins=ORIGINS):
     (REPO / "index.html").write_text(build_app("results.html", "results", origins), encoding="utf-8")
     (REPO / "announce").mkdir(exist_ok=True)
-    (REPO / "announce" / "index.html").write_text(build_app("announcer.html", "announcer", origins), encoding="utf-8")
-    (REPO / "_redirects").write_text("/_tools/* / 302\n/_tools / 302\n/announce/* / 302\n/cloud/* / 302\n/cloud / 302\n",
+    ann = build_app("announcer.html", "announcer", origins)
+    (REPO / "announce" / "index.html").write_text(ann, encoding="utf-8")
+    # results site copy: results.blackmathnerd.app/announcer/<code> (and the pages.dev twin)
+    (REPO / "announcer").mkdir(exist_ok=True)
+    (REPO / "announcer" / "index.html").write_text(ann, encoding="utf-8")
+    (REPO / "_redirects").write_text("/_tools/* / 302\n/_tools / 302\n/announce/* / 302\n/cloud/* / 302\n/cloud / 302\n"
+                                     "/announcer/:code /announcer/ 200\n",
                                      encoding="utf-8")
     (REPO / "_headers").write_text("/*\n  Access-Control-Allow-Origin: *\n", encoding="utf-8")
     old = REPO / "_tools" / "build_announce.py"
