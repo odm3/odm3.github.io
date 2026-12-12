@@ -85,6 +85,18 @@
   invoke("get_autostart").then(function (on) { $("autostart").checked = on; });
   invoke("get_event_override").then(function (c) { $("override").value = c || ""; });
 
+  var updTimer = 0;
+  function pollUpd() {
+    invoke("get_update_status").then(function (t) {
+      $("updState").textContent = t || "";
+      clearTimeout(updTimer);
+      if (/…$/.test(t || "")) updTimer = setTimeout(pollUpd, 1000);
+    }).catch(function () {});
+  }
+  pollUpd(); setTimeout(pollUpd, 4000);
+  $("checkUpd").addEventListener("click", function () {
+    invoke("check_update").then(function () { setTimeout(pollUpd, 300); });
+  });
   $("autostart").addEventListener("change", function (e) { invoke("set_autostart", {on: e.target.checked}); });
   $("openAdmin").addEventListener("click", function () { invoke("open_url", {url: S.admin_url}); });
   $("openResults").addEventListener("click", function () { invoke("open_url", {url: S.results_url}); });

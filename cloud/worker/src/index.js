@@ -243,6 +243,21 @@ const team = (v) => str(v, 12).replace(/[^A-Za-z0-9]/g, "");
 const arr = (v, max) => (Array.isArray(v) ? v.slice(0, max) : []);
 const obj = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
 
+// A match's scoring breakdown: plain values only, bounded keys/depth/size, never device names.
+function detail(v, depth) {
+  if (typeof v === "boolean") return v;
+  if (typeof v === "number") return Number.isFinite(v) ? v : undefined;
+  if (typeof v === "string") return v.length <= 24 ? v.replace(/[<>&"']/g, "") : undefined;
+  if (!v || typeof v !== "object" || Array.isArray(v) || depth >= 4) return undefined;
+  const out = {};
+  for (const [k, x] of Object.entries(v).slice(0, 48)) {
+    if (!/^[A-Za-z0-9_]{1,24}$/.test(k) || /^(author|authors|count|device|deviceId)$/.test(k)) continue;
+    const c = detail(x, depth + 1);
+    if (c !== undefined) out[k] = c;
+  }
+  return out;
+}
+
 // C2's own ranking statistics, numbers only, C2's names (RP/AP/EP etc. are picked out by the apps)
 function cleanStats(v) {
   const out = {};
@@ -262,6 +277,8 @@ function cleanData(d) {
     // ranking points C2 awarded: autonomous (ra/ba) and endgame (re/be) per alliance; x = teams not counted
     for (const f of ["ra", "ba", "re", "be", "nf"]) if (typeof s[f] === "boolean") o[f] = s[f];
     if (Array.isArray(s.x)) o.x = s.x.slice(0, 4).map(team).filter(Boolean);
+    const d = detail(s.d, 0);
+    if (d && typeof d === "object") o.d = d;
     scores[str(k, 24)] = o;
   }
   const teams = {};

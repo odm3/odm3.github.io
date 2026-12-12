@@ -3,7 +3,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use c2pub_core::{Shared, Status};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, WindowEvent};
@@ -12,6 +13,63 @@ use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
 struct AppState(Arc<Shared>);
+
+/// Self-update state: a one-line status for the window, and a guard so only one check runs at a time.
+#[derive(Clone, Default)]
+struct Updates {
+    text: Arc<Mutex<String>>,
+    busy: Arc<AtomicBool>,
+}
+
+impl Updates {
+    fn set(&self, t: &str) {
+        if let Ok(mut g) = self.text.lock() {
+            *g = t.to_string();
+        }
+    }
+}
+
+/// Check GitHub for a newer version; if there is one, install it in place and restart into it.
+fn run_update(app: AppHandle, shared: Arc<Shared>, upd: Updates, manual: bool) {
+    if upd.busy.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(move || {
+        upd.set("Checking for updates…");
+        match c2pub_core::update::check(env!("CARGO_PKG_VERSION")) {
+            Ok(Some(u)) => {
+                upd.set(&format!("Installing version {}…", u.version));
+                shared.log(&format!("Installing update: version {}.", u.version));
+                let visible = app.get_webview_window("main").and_then(|w| w.is_visible().ok()).unwrap_or(false);
+                let args: &[&str] = if visible { &[] } else { &["--minimized"] };
+                match c2pub_core::update::install(&u, args) {
+                    Ok(()) => {
+                        shared.log(&format!("Restarting into version {}.", u.version));
+                        app.exit(0);
+                        return;
+                    }
+                    Err(e) => {
+                        upd.set(&format!("Couldn't install version {}: {e}", u.version));
+                        shared.log(&format!("Update to {} failed: {e}", u.version));
+                    }
+                }
+            }
+            Ok(None) => upd.set("Up to date"),
+            Err(e) => upd.set(&if manual { format!("Couldn't check for updates ({e})") } else { String::new() }),
+        }
+        upd.busy.store(false, Ordering::SeqCst);
+    });
+}
+
+#[tauri::command]
+fn get_update_status(upd: tauri::State<'_, Updates>) -> String {
+    upd.text.lock().map(|g| g.clone()).unwrap_or_default()
+}
+
+#[tauri::command]
+fn check_update(app: AppHandle, state: tauri::State<'_, AppState>, upd: tauri::State<'_, Updates>) {
+    run_update(app.clone(), state.0.clone(), upd.inner().clone(), true);
+}
 
 #[tauri::command]
 fn get_status(state: tauri::State<'_, AppState>) -> Status {
@@ -86,6 +144,13 @@ fn show(app: &AppHandle) {
 }
 
 fn main() {
+    // A copy started by the updater waits for the old copy to exit (the single-instance guard would otherwise
+    // hand off to it), then removes the files the swap left behind.
+    let args: Vec<String> = std::env::args().collect();
+    let updated = c2pub_core::update::after_update(&args).is_some();
+    if !updated {
+        c2pub_core::update::cleanup();
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show(app)))
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--minimized"])))
@@ -100,7 +165,15 @@ fn main() {
                     let _ = handle.notification().builder().title(title).body(body).show();
                 }),
             );
-            app.manage(AppState(shared));
+            app.manage(AppState(shared.clone()));
+
+            // Check for a newer version every time the app opens, and install it in place if there is one.
+            let upd = Updates::default();
+            app.manage(upd.clone());
+            if updated {
+                shared.log(&format!("Updated to version {}.", env!("CARGO_PKG_VERSION")));
+            }
+            run_update(app.handle().clone(), shared, upd, false);
 
             // Start with Windows by default (set once; the checkbox in the window can turn it off).
             let marker = dir.join("autostart-set");
@@ -155,7 +228,9 @@ fn main() {
             set_release_code,
             open_url,
             get_autostart,
-            set_autostart
+            set_autostart,
+            get_update_status,
+            check_update
         ])
         .build(tauri::generate_context!())
         .expect("error while starting the publisher")

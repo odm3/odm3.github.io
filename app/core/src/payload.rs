@@ -85,10 +85,10 @@ pub fn build(c2: &C2, cache: &mut ScoreCache, seeded: &Map<String, Value>, award
         let res = match cache.by_id.get(&id) {
             Some((k, r)) if *k == key => r.clone(),
             _ => {
-                // reuse a score published earlier only if it already carries the ranking-point flags (or C2 had none)
+                // reuse a score published earlier only if it already carries the scoring breakdown (or C2 had none)
                 let prev = seeded
                     .get(&name)
-                    .filter(|p| p["u"] == key && !key.is_null() && (p.get("ra").is_some() || p.get("nf").is_some()));
+                    .filter(|p| p["u"] == key && !key.is_null() && (p.get("d").is_some() || p.get("nf").is_some()));
                 let r = if let Some(p) = prev {
                     Some(p.clone())
                 } else {
@@ -137,6 +137,11 @@ pub fn build(c2: &C2, cache: &mut ScoreCache, seeded: &Map<String, Value>, award
                                     .collect();
                                 if !x.is_empty() {
                                     o["x"] = json!(x);
+                                }
+                                // the full scoring breakdown (goals, rollers, park...), values only: no device names
+                                let d = compact(&det, 0);
+                                if d.is_object() {
+                                    o["d"] = d;
                                 }
                                 Some(o)
                             }
@@ -348,4 +353,41 @@ fn parse_local(at: &str) -> Option<DateTime<Local>> {
         return None;
     }
     DateTime::parse_from_rfc3339(&at.replace('Z', "+00:00")).ok().map(|d| d.with_timezone(&Local))
+}
+
+/// C2's scoring details reduced to their values: each {"value", "count", "author"} leaf becomes its value,
+/// so referee device names and edit counts are never published. Bounded in depth and size.
+pub fn compact(v: &Value, depth: usize) -> Value {
+    match v {
+        Value::Object(m) if m.contains_key("value") && !m["value"].is_object() => compact(&m["value"], depth),
+        Value::Object(m) if depth < 4 => Value::Object(
+            m.iter()
+                .filter(|(k, _)| k.len() <= 24 && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+                .filter(|(k, _)| !matches!(k.as_str(), "author" | "count" | "authors" | "device" | "deviceId"))
+                .take(48)
+                .map(|(k, v)| (k.clone(), compact(v, depth + 1)))
+                .filter(|(_, v)| !v.is_null())
+                .collect(),
+        ),
+        Value::Bool(_) | Value::Number(_) => v.clone(),
+        Value::String(t) if t.len() <= 24 => v.clone(),
+        _ => Value::Null,
+    }
+}
+
+#[cfg(test)]
+mod compact_tests {
+    use super::*;
+    #[test]
+    fn strips_authors_and_counts() {
+        let d = json!({"type": "PinnacleAlliance",
+            "redG1": {"red": {"value": 1, "count": 1, "author": "inventive-thoughtful-kangaroo"}, "cups": {"value": 2, "count": 3, "author": ""}},
+            "redZoneRoller": {"value": "Yellow", "count": 0, "author": ""},
+            "park": {"red1": {"value": true, "count": 1, "author": "x"}},
+            "redArp": {"value": false, "count": 0, "author": ""}, "isCollaborative": false});
+        let c = compact(&d, 0);
+        assert_eq!(c, json!({"type": "PinnacleAlliance", "redG1": {"red": 1, "cups": 2}, "redZoneRoller": "Yellow",
+            "park": {"red1": true}, "redArp": false, "isCollaborative": false}));
+        assert!(!c.to_string().contains("kangaroo"));
+    }
 }

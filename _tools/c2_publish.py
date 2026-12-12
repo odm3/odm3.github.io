@@ -60,6 +60,28 @@ CLOUD = {"c": None}  # c2_cloud.Cloud when publishing to the cloud
 TOKEN_FILE = Path.home() / ".c2_publish_token"
 
 
+def compact(v, depth=0):
+    """C2 scoring details reduced to values only (no referee device names or edit counts)."""
+    if isinstance(v, dict) and "value" in v and not isinstance(v["value"], dict):
+        return compact(v["value"], depth)
+    if isinstance(v, dict):
+        if depth >= 4:
+            return None
+        out = {}
+        for k, x in list(v.items())[:48]:
+            if not (isinstance(k, str) and 0 < len(k) <= 24 and k.replace("_", "").isalnum()) or k in ("author", "authors", "count", "device", "deviceId"):
+                continue
+            c = compact(x, depth + 1)
+            if c is not None:
+                out[k] = c
+        return out
+    if isinstance(v, (bool, int, float)):
+        return v
+    if isinstance(v, str) and len(v) <= 24:
+        return v
+    return None
+
+
 def log(msg):
     print(f"[{datetime.now():%H:%M:%S}] {msg}", flush=True)
 
@@ -231,7 +253,7 @@ def build(c2, seeded=None):
         prev = seeded.get(m["name"])
         if cached and cached[0] == key:
             res = cached[1]
-        elif prev and prev.get("u") == key and ("ra" in prev or "nf" in prev):
+        elif prev and prev.get("u") == key and ("d" in prev or "nf" in prev):
             res = prev
             score_cache[m["id"]] = (key, res)
         else:
@@ -259,6 +281,9 @@ def build(c2, seeded=None):
                     x = [str(t.get("team")) for t in m.get("teams") or [] if t.get("contributesToRanking") is False]
                     if x:
                         res["x"] = x
+                    d = compact(det)
+                    if d:
+                        res["d"] = d
             score_cache[m["id"]] = (key, res)
         if res:
             scores[m["name"]] = res

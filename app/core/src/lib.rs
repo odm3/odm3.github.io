@@ -6,5 +6,6 @@ pub mod cloud;
 pub mod engine;
 pub mod http;
 pub mod payload;
+pub mod update;
 
 pub use engine::{start, Config, Shared, Status};
