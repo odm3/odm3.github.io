@@ -286,6 +286,16 @@ def build(c2, seeded=None):
                         res["d"] = d
             score_cache[m["id"]] = (key, res)
         if res:
+            if str(m["name"]).startswith("Q") and isinstance(res, dict):
+                # red cards (dq) and no-shows (ns): team and kind only, never referee notes
+                try:
+                    lst = c2.get(f"/api/matches/{m['id']}/disqualifications") or []
+                    res = dict(res, dq=[str(x.get("team")) for x in lst if x.get("team") and x.get("level") not in ("NoShow", "Note", "Minor")])
+                    ns = [str(x.get("team")) for x in lst if x.get("team") and x.get("level") == "NoShow"]
+                    if ns:
+                        res["ns"] = ns
+                except Exception:
+                    pass
             scores[m["name"]] = res
 
     ar = []

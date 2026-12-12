@@ -277,6 +277,9 @@ function cleanData(d) {
     // ranking points C2 awarded: autonomous (ra/ba) and endgame (re/be) per alliance; x = teams not counted
     for (const f of ["ra", "ba", "re", "be", "nf"]) if (typeof s[f] === "boolean") o[f] = s[f];
     if (Array.isArray(s.x)) o.x = s.x.slice(0, 4).map(team).filter(Boolean);
+    // red-carded (dq, kept even when empty: it means C2 was asked) and no-show (ns) teams: numbers only
+    if (Array.isArray(s.dq)) o.dq = s.dq.slice(0, 4).map(team).filter(Boolean);
+    if (Array.isArray(s.ns)) o.ns = s.ns.slice(0, 4).map(team).filter(Boolean);
     const d = detail(s.d, 0);
     if (d && typeof d === "object") o.d = d;
     scores[str(k, 24)] = o;

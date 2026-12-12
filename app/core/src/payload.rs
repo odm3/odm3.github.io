@@ -6,17 +6,64 @@ use crate::http::{id_str, s, HttpError, HttpResult};
 use chrono::{DateTime, Local};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 /// Scores already read, keyed by C2 match id -> (match updatedAt, result). A score is only re-read when
 /// C2 changes that match's updatedAt (it does when a score is committed or edited).
 #[derive(Default)]
 pub struct ScoreCache {
     by_id: HashMap<String, (Value, Option<Value>)>,
+    /// Per match: when its red cards / no-shows were last read, the score key then, and {dq, ns}.
+    dq: HashMap<String, (Instant, Value, Value)>,
+    /// Set when C2 refuses the disqualifications list (role without access): don't ask again until then.
+    dq_off_until: Option<Instant>,
 }
 
 impl ScoreCache {
     pub fn clear(&mut self) {
         self.by_id.clear();
+        self.dq.clear();
+        self.dq_off_until = None;
+    }
+}
+
+/// Red cards and no-shows C2 recorded for a match (GET /api/matches/{id}/disqualifications -> [{team, level}]).
+/// Only the team and the kind are kept: level "NoShow" -> ns, any other level (a red card is "Major") -> dq.
+/// Referee notes live elsewhere (/api/violations) and are never read. Re-read when the score changes or every
+/// 90 seconds, since a card can be added after the score is committed.
+fn disqualifications(c2: &C2, cache: &mut ScoreCache, id: &str, key: &Value) -> Option<Value> {
+    if cache.dq_off_until.is_some_and(|t| Instant::now() < t) {
+        return None;
+    }
+    if let Some((at, k, v)) = cache.dq.get(id) {
+        if k == key && at.elapsed() < Duration::from_secs(90) {
+            return Some(v.clone());
+        }
+    }
+    match c2.get(&format!("/api/matches/{id}/disqualifications")) {
+        Ok(Value::Array(list)) => {
+            let (mut dq, mut ns) = (Vec::new(), Vec::new());
+            for x in list.iter().take(8) {
+                let team = id_str(&x["team"]);
+                if team.is_empty() {
+                    continue;
+                }
+                match s(x, "level") {
+                    "NoShow" => ns.push(json!(team)),
+                    "Note" | "Minor" => {}
+                    _ => dq.push(json!(team)),
+                }
+            }
+            let v = json!({"dq": dq, "ns": ns});
+            cache.dq.insert(id.to_string(), (Instant::now(), key.clone(), v.clone()));
+            Some(v)
+        }
+        Ok(_) => None,
+        Err(HttpError::Status { status: 401 | 403 | 404 | 405, .. }) => {
+            cache.dq_off_until = Some(Instant::now() + Duration::from_secs(600));
+            None
+        }
+        Err(_) => cache.dq.get(id).map(|(_, _, v)| v.clone()),
     }
 }
 
@@ -155,7 +202,16 @@ pub fn build(c2: &C2, cache: &mut ScoreCache, seeded: &Map<String, Value>, award
                 r
             }
         };
-        if let Some(r) = res {
+        if let Some(mut r) = res {
+            // qualification matches: which teams were red-carded (dq) or no-shows (ns), for ranking points
+            if name.starts_with('Q') && r.is_object() {
+                if let Some(v) = disqualifications(c2, cache, &id, &key) {
+                    r["dq"] = v["dq"].clone();
+                    if v["ns"].as_array().is_some_and(|a| !a.is_empty()) {
+                        r["ns"] = v["ns"].clone();
+                    }
+                }
+            }
             scores.insert(name, r);
         }
     }

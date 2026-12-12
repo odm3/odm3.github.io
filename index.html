@@ -381,14 +381,21 @@ const rec=t=>(D.alliance||[]).find(x=>x.team==t);
 // RP / AP / EP worked out from the committed qualification scores the way the Pinnacle manual 5.5 defines them:
 // win 2, tie 1, plus the autonomous (ra/ba) and endgame (re/be) ranking points C2 recorded for each alliance.
 let RPT={},HASRP=false;
-function rpCalc(){RPT={};HASRP=false;for(const m of Q){const s=sc(m.id);if(!s)continue;if(typeof s.ra=="boolean")HASRP=true;else continue;
- const x=new Set(s.x||[]);
- for(const [al,ap,ep,me,op] of [[m.red,s.ra,s.re,s.r,s.b],[m.blue,s.ba,s.be,s.b,s.r]])for(const tm of al){if(x.has(tm))continue;
-  const o=RPT[tm]||(RPT[tm]={n:0,rp:0,ap:0,ep:0});const a=ap?1:0,e=ep?1:0;o.n++;o.ap+=a;o.ep+=e;o.rp+=(me>op?2:me==op?1:0)+a+e}}}
-// Wins, ties and matches come from Competition Control's own record, so a team marked no-show or disqualified
-// gets the loss C2 gave it even when its alliance won on the scoreboard; AP and EP come from the score flags.
+// Per qualification match (manual 5.5, 1.6.3, 5.4.1, as Competition Control applies them): 2 for a win, 1 for a tie,
+// plus the alliance's autonomous and endgame points. A red-carded (dq) or no-show (ns) team gets no win points;
+// its partner keeps the real result; the alliance facing a red-carded team gets the 2 win points either way.
+let HASDQ=false;
+function rpCalc(){RPT={};HASRP=false;let all=true,any=false;for(const m of Q){const s=sc(m.id);if(!s)continue;if(typeof s.ra=="boolean")HASRP=true;else continue;
+ any=true;if(!Array.isArray(s.dq))all=false;
+ const x=new Set(s.x||[]),dq=new Set(s.dq||[]),ns=new Set(s.ns||[]);
+ for(const [al,opp,ap,ep,me,op] of [[m.red,m.blue,s.ra,s.re,s.r,s.b],[m.blue,m.red,s.ba,s.be,s.b,s.r]]){const carded=opp.some(t=>dq.has(t));
+  for(const tm of al){if(x.has(tm))continue;
+   const o=RPT[tm]||(RPT[tm]={n:0,rp:0,ap:0,ep:0});const a=ap?1:0,e=ep?1:0;o.n++;o.ap+=a;o.ep+=e;
+   o.rp+=(dq.has(tm)||ns.has(tm)?0:carded?2:me>op?2:me==op?1:0)+a+e}}}
+ HASDQ=any&&all}
+// Without card data (an older publisher), wins and ties come from Competition Control's own W-L-T instead.
 const rpv=(x,w)=>{const o=RPT[x.team];if(!o||!o.n)return null;const n=+x.n||o.n;
- if(w=="rp"&&x.w!=null)return(2*(+x.w||0)+(+x.t||0)+o.ap+o.ep)/n;return o[w]/n};
+ if(w=="rp"&&!HASDQ&&x.w!=null)return(2*(+x.w||0)+(+x.t||0)+o.ap+o.ep)/n;return o[w]/n};
 const hm=at=>new Date(at).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});
 function paintScores(){
 rows.forEach(el=>{const s=sc(el.dataset.i);const [r,b]=el.querySelectorAll(".al");

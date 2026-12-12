@@ -30,7 +30,7 @@ const SCHEDULE = {
 };
 const DATA = {
   updated: "2026-12-06T15:40:00+00:00",
-  scores: { P1: { r: 5, b: 0, u: "2026-12-06T15:33:39+00:00" }, Q1: { r: 9, b: 9, u: "x", ra: true, ba: false, re: false, be: true, x: ["1231A", "<b>"], evil: 1, d: { redG1: { red: 1, author: "kangaroo" }, park: { red1: true }, roller: "Yellow", bad: { a: { b: { c: { d: 1 } } } } } } },
+  scores: { P1: { r: 5, b: 0, u: "2026-12-06T15:33:39+00:00" }, Q1: { r: 9, b: 9, u: "x", ra: true, ba: false, re: false, be: true, x: ["1231A", "<b>"], evil: 1, dq: ["4303H"], ns: [], d: { redG1: { red: 1, author: "kangaroo" }, park: { red1: true }, roller: "Yellow", bad: { a: { b: { c: { d: 1 } } } } } } },
   alliance: [{ rank: 1, team: "1575T", w: 6, l: 0, t: 0, avg: 70, n: 6 }],
   solo: [], elims: [],
   teams: { "1575T": { name: "T", org: "School", city: "Woodbridge, Virginia", grade: "Middle", coachEmail: "x@y.z" } },
@@ -95,7 +95,7 @@ test("data is sanitized: no coach data, no awards until final", async () => {
   const key = await newEvent(e);
   await call(e, "PUT", "/v1/events/ACH20269967/data", { token: key, body: { ...DATA, extra: "secret" } });
   const live = e.DATA.read("events/ACH20269967/live/data.json");
-  assert.deepEqual(live.scores.Q1, { r: 9, b: 9, u: "x", ra: true, ba: false, re: false, be: true, x: ["1231A", "b"], d: { redG1: { red: 1 }, park: { red1: true }, roller: "Yellow", bad: { a: { b: {} } } } });
+  assert.deepEqual(live.scores.Q1, { r: 9, b: 9, u: "x", ra: true, ba: false, re: false, be: true, x: ["1231A", "b"], dq: ["4303H"], ns: [], d: { redG1: { red: 1 }, park: { red1: true }, roller: "Yellow", bad: { a: { b: {} } } } });
   assert.equal(live.teams["1575T"].coachEmail, undefined);
   assert.equal(live.extra, undefined);
   assert.equal(live.awards, undefined);
