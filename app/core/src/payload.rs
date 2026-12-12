@@ -34,6 +34,20 @@ fn arr(v: HttpResult<Value>) -> HttpResult<Vec<Value>> {
     })
 }
 
+/// Every number C2 reports in a ranking row's `statistics`, unchanged (C2's own names), so the site can show
+/// ranking, autonomous and endgame ranking points without the app knowing each field's name.
+fn stats(v: &Value) -> Value {
+    let mut out = Map::new();
+    if let Some(o) = v.as_object() {
+        for (k, x) in o.iter().take(40) {
+            if x.is_number() && k.len() <= 40 {
+                out.insert(k.clone(), x.clone());
+            }
+        }
+    }
+    Value::Object(out)
+}
+
 fn num(v: Option<&Value>) -> f64 {
     v.and_then(Value::as_f64).unwrap_or(0.0)
 }
@@ -110,18 +124,68 @@ pub fn build(c2: &C2, cache: &mut ScoreCache, seeded: &Map<String, Value>, award
             let st = &x["statistics"];
             json!({"rank": i + 1, "team": x["team"], "w": int(st.get("wins")), "l": int(st.get("losses")),
                    "t": int(st.get("ties")), "avg": (num(st.get("averageScore")) * 10.0).round() / 10.0,
-                   "n": int(st.get("matchesScored"))})
+                   "n": int(st.get("matchesScored")), "stats": stats(st)})
         })
         .collect();
+    // Solo matches one by one (driving = Controlled, coding = Autonomous): each team's attempts, when its best
+    // run was set, and the most recent runs, like C2's Solo Rankings screen.
+    let mut solo_runs: Vec<(String, &'static str, i64, String)> = Vec::new(); // team, kind, score, when
+    for m in &matches {
+        if s(m, "type") == "Alliance" || !m["isScored"].as_bool().unwrap_or(false) {
+            continue;
+        }
+        let kind_raw = [s(m, "soloType"), s(m, "soloMatchType"), s(m, "solo_type"), s(m, "round")].concat().to_lowercase();
+        let kind = if kind_raw.contains("auto") || kind_raw.contains("cod") { "Coding" } else { "Driving" };
+        let Some(team) = m["teams"].as_array().and_then(|t| t.first()).map(|t| id_str(&t["team"])) else { continue };
+        let id = id_str(&m["id"]);
+        let key = m["updatedAt"].clone();
+        let res = match cache.by_id.get(&id) {
+            Some((k, r)) if *k == key => r.clone(),
+            _ => {
+                let r = match c2.get(&format!("/api/matches/{id}/score")) {
+                    Ok(sc) if sc["isCommitted"].as_bool().unwrap_or(true) => sc["scores"]
+                        .as_array()
+                        .and_then(|a| a.iter().filter_map(|x| x["score"].as_f64()).reduce(f64::max))
+                        .map(|v| json!({"score": v as i64})),
+                    Ok(_) | Err(HttpError::Status { status: 404, .. }) => None,
+                    Err(e) => return Err(e),
+                };
+                cache.by_id.insert(id.clone(), (key.clone(), r.clone()));
+                r
+            }
+        };
+        if let Some(r) = res {
+            let at = [s(m, "updatedAt"), s(m, "scheduledAt")].into_iter().find(|x| !x.is_empty()).unwrap_or("").to_string();
+            solo_runs.push((team, kind, r["score"].as_i64().unwrap_or(0), at));
+        }
+    }
+    let best = |team: &str, kind: &str| -> (i64, String) {
+        let runs: Vec<&(String, &str, i64, String)> = solo_runs.iter().filter(|r| r.0 == team && r.1 == kind).collect();
+        let top = runs.iter().map(|r| r.2).max().unwrap_or(0);
+        let at = runs.iter().filter(|r| r.2 == top).map(|r| r.3.clone()).min().unwrap_or_default();
+        (runs.len() as i64, at)
+    };
     let solo: Vec<Value> = arr(c2.get("/api/rankings/solo"))?
         .iter()
         .enumerate()
         .map(|(i, x)| {
             let st = &x["statistics"];
             let (hc, ha) = (num(st.get("highestControlledScore")), num(st.get("highestAutoScore")));
+            let team = id_str(&x["team"]);
+            let (dn, dat) = best(&team, "Driving");
+            let (an, aat) = best(&team, "Coding");
+            let dt = st.get("controlledAttempts").and_then(Value::as_i64).unwrap_or(dn);
+            let at = st.get("autoAttempts").and_then(Value::as_i64).unwrap_or(an);
             json!({"rank": i + 1, "team": x["team"], "drv": hc as i64, "auto": ha as i64, "total": (hc + ha) as i64,
-                   "tries": (num(st.get("controlledAttempts")) + num(st.get("autoAttempts"))) as i64})
+                   "tries": dt + at, "drvTries": dt, "autoTries": at, "drvAt": if hc > 0.0 { dat } else { String::new() },
+                   "autoAt": if ha > 0.0 { aat } else { String::new() }, "stats": stats(st)})
         })
+        .collect();
+    solo_runs.sort_by(|a, b| b.3.cmp(&a.3));
+    let solo_recent: Vec<Value> = solo_runs
+        .iter()
+        .take(12)
+        .map(|(t, k, sc, at)| json!({"team": t, "kind": k, "score": sc, "at": at}))
         .collect();
     let mut teams = Map::new();
     for t in arr(c2.get("/api/teams"))? {
@@ -174,7 +238,7 @@ pub fn build(c2: &C2, cache: &mut ScoreCache, seeded: &Map<String, Value>, award
         .min()
         .map(|d| d.format("%Y-%m-%d").to_string())
         .unwrap_or_default();
-    let mut out = json!({"scores": scores, "alliance": alliance, "solo": solo, "teams": teams, "elims": elims,
+    let mut out = json!({"scores": scores, "alliance": alliance, "solo": solo, "soloRecent": solo_recent, "teams": teams, "elims": elims,
                          "event": {"title": s(&ev, "name"), "date": day}});
     if awards {
         let aw: Vec<Value> = arr(c2.get("/api/awards"))?

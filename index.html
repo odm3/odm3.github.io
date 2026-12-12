@@ -105,6 +105,15 @@ tr.me td{background:color-mix(in srgb,var(--sign) 35%,transparent)}
 .view{display:none}
 .view.on{display:block}
 .note{color:var(--mute);font-size:14px;margin:8px 0 0}
+.when{color:var(--mute);font-size:13px;font-weight:500;margin-left:6px;white-space:nowrap}
+.legend{color:var(--mute);font-size:14px;margin:10px 0 0;padding-left:20px}
+.legend li{margin:2px 0}
+.legend b{color:var(--ink)}
+.recent{list-style:none;margin:8px 0 0;padding:0}
+.recent li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 12px;padding:8px 0;border-top:1px solid var(--rule)}
+.recent .k{color:var(--mute)}
+.recent .v{font-weight:800;font-size:18px;text-align:right;grid-row:span 2;align-self:center}
+.recent .t2{color:var(--mute);font-size:13px}
 footer{border-top:1px solid var(--rule);padding-block:20px;color:var(--mute);font-size:14px}
 footer a{color:var(--ink)}
 @media(max-width:640px){
@@ -149,12 +158,23 @@ td,th{padding:8px 4px}
 </section>
 <section class="view" id="v-rankings">
 <h2 class="sec">Alliance rankings <span id="rk-note"></span></h2>
-<div class="scroll"><table><thead><tr><th>Rank</th><th>Team</th><th class="n">W-L-T</th><th class="n">Avg</th><th class="n hide-s">Played</th></tr></thead><tbody id="rk"></tbody></table></div>
+<div class="scroll"><table><thead id="rk-h"></thead><tbody id="rk"></tbody></table></div>
+<ul class="legend" id="rk-legend" hidden>
+<li><b>RP</b> ranking points per match: 2 for a win, 1 for a tie, plus any autonomous and endgame ranking points (manual 5.5, 5.5.3).</li>
+<li><b>AP</b> autonomous ranking points per match: 1 when the alliance ends autonomous with at least 3 cups and 4 halfpins scored across at least 2 goals and its alliance zone roller showing its color (5.5.1).</li>
+<li><b>EP</b> endgame ranking points per match: 1 when the alliance ends the match with a stack of at least 5 scored, visible halfpins of its color, at least one roller showing its color, and at least one robot touching an alliance loader (5.5.2).</li>
+<li>Ranked by average RP, then average AP, then average EP, then average win points, then a random draw (5.5). Order is Competition Control's.</li>
+</ul>
 </section>
 <section class="view" id="v-solo">
-<h2 class="sec">Solo Match Champions standings</h2>
-<div class="scroll"><table><thead><tr><th>Rank</th><th>Team</th><th class="n">Driver</th><th class="n">Auto</th><th class="n hide-s">Attempts</th></tr></thead><tbody id="so"></tbody></table></div>
-<p class="note">Best driver-controlled and autonomous solo scores, in Competition Control's ranking order.</p>
+<h2 class="sec">Solo rankings</h2>
+<div class="scroll"><table><thead><tr><th>Rank</th><th>Team</th><th class="n">Score</th><th class="n">Highest driving</th><th class="n">Highest coding</th></tr></thead><tbody id="so"></tbody></table></div>
+<ul class="legend">
+<li><b>Score</b> = best solo driving match + best solo coding match (manual 3.5). (n) is attempts of that type, then when the best was set.</li>
+<li>Ties broken by highest coding score, then highest driving score, then coding stop time, then driving stop time of those best matches; then the second- and third-best (3.5).</li>
+<li>Each team gets up to 5 solo attempts in total, split between driving and coding however it likes.</li>
+</ul>
+<div id="so-recent-w" hidden><h2 class="sec">Recent solo matches</h2><ul class="recent" id="so-recent"></ul></div>
 </section>
 <section class="view" id="v-awards">
 <h2 class="sec">Awards <span id="aw-note"></span></h2>
@@ -345,6 +365,12 @@ const byId=Object.fromEntries(M.map(m=>[m.id,m]));
 const sc=id=>(D.scores||{})[id];
 const nm=t=>(D.teams||{})[t]?.name||"";
 const rec=t=>(D.alliance||[]).find(x=>x.team==t);
+// RP / AP / EP from Competition Control's own ranking statistics (names matched loosely; averages per match)
+const RPK={rp:[/^averageRankingPoints$/i,/average.*rank.*point/i,/^rankingPoints$/i,/^rankPoints$/i,/rank.*point/i],
+ ap:[/average.*auto.*rank/i,/auto.*rank.*point/i,/^averageAuto.*point/i,/auto.*bonus/i],
+ ep:[/average.*end.*game.*rank/i,/end.*game.*rank.*point/i,/^averageEnd.*game/i,/end.*game.*point/i]};
+function rpv(x,w){const st=x.stats||{},ks=Object.keys(st);for(const re of RPK[w]){const k=ks.find(k=>re.test(k)&&(w!="rp"||!/auto|end.*game|win/i.test(k)));if(k!=null){const v=+st[k];return /average|avg|per/i.test(k)||!(x.n>0)?v:v/x.n}}return null}
+const hm=at=>new Date(at).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});
 function paintScores(){
 rows.forEach(el=>{const s=sc(el.dataset.i);const [r,b]=el.querySelectorAll(".al");
 const was=PREV[el.dataset.i],key=s?s.r+"-"+s.b:"";if(PREV.ready&&key&&was!==key){r.classList.remove("flash");b.classList.remove("flash");void r.offsetWidth;r.classList.add("flash");b.classList.add("flash")}PREV[el.dataset.i]=key;
@@ -356,10 +382,19 @@ PREV.ready=true;paintLive();
 const tr=(cls,cells)=>`<tr class="${cls}">${cells}</tr>`;
 const tcell=t=>`<td class="tn"><button data-t="${esc(t)}">${esc(t)}</button><span class="nm">${esc(nm(t))}</span></td>`;
 const A=D.alliance||[];
-$("rk").innerHTML=A.length?A.map(x=>tr(x.team==team?"me":"",`<td class="rk">${esc(x.rank)}</td>${tcell(x.team)}<td class="n">${esc(x.w)}-${esc(x.l)}-${esc(x.t)}</td><td class="n">${esc(x.avg)}</td><td class="n hide-s">${esc(x.n)}</td>`)).join(""):`<tr><td colspan="5">Rankings appear after the first qualification scores are committed.</td></tr>`;
+const hasRP=A.some(x=>rpv(x,"rp")!=null);
+$("rk-h").innerHTML=hasRP?`<tr><th>Rank</th><th>Team</th><th class="n">W-L-T</th><th class="n" title="Average ranking points per match">RP</th><th class="n" title="Average autonomous ranking points">AP</th><th class="n" title="Average endgame ranking points">EP</th><th class="n hide-s">Avg score</th><th class="n hide-s">Played</th></tr>`
+:`<tr><th>Rank</th><th>Team</th><th class="n">W-L-T</th><th class="n">Avg score</th><th class="n hide-s">Played</th></tr>`;
+$("rk-legend").hidden=!hasRP;
+const f2=v=>v==null?"–":Number(v).toFixed(2);
+$("rk").innerHTML=A.length?A.map(x=>tr(x.team==team?"me":"",`<td class="rk">${esc(x.rank)}</td>${tcell(x.team)}<td class="n">${esc(x.w)}-${esc(x.l)}-${esc(x.t)}</td>`+(hasRP?`<td class="n"><b>${f2(rpv(x,"rp"))}</b></td><td class="n">${f2(rpv(x,"ap"))}</td><td class="n">${f2(rpv(x,"ep"))}</td>`:"")+`<td class="n${hasRP?" hide-s":""}">${esc(x.avg)}</td><td class="n hide-s">${esc(x.n)}</td>`)).join(""):`<tr><td colspan="8">Rankings appear after the first qualification scores are committed.</td></tr>`;
 $("rk-note").textContent=A.some(x=>x.n>0)?"":"· no qualification matches scored yet";
 const S=D.solo||[];
-$("so").innerHTML=S.length?S.map(x=>tr(x.team==team?"me":"",`<td class="rk">${esc(x.rank)}</td>${tcell(x.team)}<td class="n">${esc(x.drv)}</td><td class="n">${esc(x.auto)}</td><td class="n hide-s">${esc(x.tries)}</td>`)).join(""):`<tr><td colspan="5">Solo standings appear once solo matches are run.</td></tr>`;
+const best=(v,n,at)=>`${esc(v)}`+(v>0&&(n!=null||at)?`<span class="when">${n!=null?"("+esc(n)+")":""}${at?" "+esc(hm(at)):""}</span>`:"");
+$("so").innerHTML=S.length?S.map(x=>tr(x.team==team?"me":"",`<td class="rk">${esc(x.rank)}</td>${tcell(x.team)}<td class="n"><b>${esc(x.total!=null?x.total:(x.drv||0)+(x.auto||0))}</b></td><td class="n">${best(x.drv,x.drvTries,x.drvAt)}</td><td class="n">${best(x.auto,x.autoTries,x.autoAt)}</td>`)).join(""):`<tr><td colspan="5">Solo standings appear once solo matches are run.</td></tr>`;
+const SR=D.soloRecent||[];
+$("so-recent-w").hidden=!SR.length;
+$("so-recent").innerHTML=SR.map(r=>`<li><div><b>${esc(r.team)}</b> <span class="k">${esc(r.kind)}</span></div><div class="v">${esc(r.score)}</div><div class="t2">${esc(r.at?new Date(r.at).toLocaleString([],{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}):"")}</div></li>`).join("");
 }
 const RL={R32:"Round of 32",R16:"Round of 16",QF:"Quarterfinals",SF:"Semifinals",F:"Finals"};
 function elimList(){return (D.elims||[]).map(e=>({id:e.id,time:"",f:Math.max(0,FIELDS.indexOf(e.field)),red:e.red||[],blue:e.blue||[],round:e.round,rs:e.rs,bs:e.bs}))}
@@ -418,7 +453,7 @@ let checked=null;
 function paintLive(){const u=D.updated?new Date(D.updated):null;const lp=$("livep");if(!u){lp.textContent="";return}
 const t=x=>x.toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});
 const stale=checked&&Date.now()-checked>5*60000;lp.classList.toggle("stale",!!stale);
-lp.innerHTML=D.final?`<i></i>Final results · published ${esc(t(u))}`:`<i></i>${stale?"Offline? Last checked "+esc(t(new Date(checked))):"Live"} · scores updated ${esc(t(u))} · refreshes every minute`}
+lp.innerHTML=D.final?`<i></i>Final results · published ${esc(t(u))}`:`<i></i>${stale?"Offline? Last checked "+esc(t(new Date(checked))):"Live"} · scores updated ${esc(t(u))} · refreshes every 20 seconds`}
 function paintAwards(){const A=D.awards||[];$("awtab").hidden=!A.length;
 $("aw").innerHTML=A.length?A.map(w=>`<div class="award${/champion/i.test(w.name)?" champ":""}${team&&w.teams.includes(team)?" me":""}"><div class="cat">${esc(w.category)}</div><h3>${esc(w.name)}</h3>${w.teams.map(t=>{const k=(D.teams||{})[t]||{};return `<div class="w"><button data-t="${esc(t)}">${esc(t)}</button><span><b>${esc(k.name||"")}</b>${esc([k.org,k.city].filter(Boolean).join(" · "))}</span></div>`}).join("")}</div>`).join(""):`<p class="note">Awards appear here after the ceremony.</p>`;
 $("aw-note").textContent=D.final?"· final":"";}

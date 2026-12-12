@@ -243,6 +243,16 @@ const team = (v) => str(v, 12).replace(/[^A-Za-z0-9]/g, "");
 const arr = (v, max) => (Array.isArray(v) ? v.slice(0, max) : []);
 const obj = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
 
+// C2's own ranking statistics, numbers only, C2's names (RP/AP/EP etc. are picked out by the apps)
+function cleanStats(v) {
+  const out = {};
+  for (const [k, x] of Object.entries(obj(v)).slice(0, 40)) {
+    if (/^[A-Za-z][A-Za-z0-9_]{0,40}$/.test(k) && typeof x === "number" && Number.isFinite(x)) out[k] = x;
+  }
+  return out;
+}
+const when = (v) => (/^\d{4}-\d{2}-\d{2}T[0-9:.+\-Z]{0,30}$/.test(String(v || "")) ? String(v) : "");
+
 function cleanData(d) {
   d = obj(d);
   const scores = {};
@@ -260,9 +270,15 @@ function cleanData(d) {
     scores,
     alliance: arr(d.alliance, 500).map((x) => ({
       rank: int(x.rank), team: team(x.team), w: int(x.w), l: int(x.l), t: int(x.t), avg: num(x.avg), n: int(x.n),
+      stats: cleanStats(x.stats),
     })),
     solo: arr(d.solo, 500).map((x) => ({
       rank: int(x.rank), team: team(x.team), drv: int(x.drv), auto: int(x.auto), total: int(x.total), tries: int(x.tries),
+      drvTries: int(x.drvTries), autoTries: int(x.autoTries), drvAt: when(x.drvAt), autoAt: when(x.autoAt),
+      stats: cleanStats(x.stats),
+    })),
+    soloRecent: arr(d.soloRecent, 30).map((r) => ({
+      team: team(r.team), kind: r.kind === "Coding" ? "Coding" : "Driving", score: int(r.score), at: when(r.at),
     })),
     teams,
     elims: arr(d.elims, 200).map((e) => ({
