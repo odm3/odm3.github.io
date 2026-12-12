@@ -24,7 +24,7 @@ const CACHE = {
   index: "public, max-age=60",
   meta: "public, max-age=60",
   schedule: "public, max-age=60",
-  data: "public, max-age=15",
+  data: "public, max-age=10",
   fields: "public, max-age=5",
   history: "public, max-age=31536000, immutable",
 };
@@ -491,6 +491,8 @@ async function route(request, env) {
     const meta = await getJson(env, `events/${code}/meta.json`);
     const sched = await env.DATA.get(`events/${code}/schedule.json`);
     return json({
+      // how often the venue publisher should check C2 (seconds): tune in wrangler.jsonc vars, no app update
+      pollSeconds: Math.min(300, Math.max(10, Number(env.POLL_SECONDS) || 30)),
       ...claimed, code, known: !!meta, title: (meta && meta.title) || "", status: (meta && meta.status) || "new",
       schedule: !!sched, republish: !!(meta && meta.republish), publishFinal: !!(meta && meta.publishFinal),
     });

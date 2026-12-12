@@ -361,6 +361,7 @@ struct Runner {
     offline: bool,
     pairing: Option<Pairing>,
     site_ok: bool,
+    poll: Mutex<u64>,
 }
 
 enum Step {
@@ -371,7 +372,7 @@ enum Step {
 impl Runner {
     fn new(sh: Arc<Shared>) -> Self {
         Runner { sh, cache: ScoreCache::default(), seeded: Map::new(), code: String::new(), sched_seen: None,
-                 push_pending: true, offline: false, pairing: None, site_ok: false }
+                 push_pending: true, offline: false, pairing: None, site_ok: false, poll: Mutex::new(0) }
     }
 
     fn cloud(&self) -> Cloud {
@@ -413,7 +414,9 @@ impl Runner {
             let wait = match (site, c2) {
                 (Step::Ready, Step::Ready) => {
                     self.cycle();
-                    Duration::from_secs(self.sh.config().interval_secs)
+                    // the site says how often to check (so it can be tuned without an app update)
+                    let secs = *self.poll.lock().unwrap();
+                    Duration::from_secs(if secs > 0 { secs } else { self.sh.config().interval_secs })
                 }
                 (Step::Wait(a), Step::Wait(b)) => a.min(b),
                 (Step::Wait(a), _) | (_, Step::Wait(a)) => a,
@@ -580,6 +583,9 @@ impl Runner {
         let status = match cloud.status(&self.code) {
             Ok(v) => {
                 self.take_release(&v);
+                if let Some(p) = v["pollSeconds"].as_u64() {
+                    *self.poll.lock().unwrap() = p.clamp(10, 300);
+                }
                 let via = cloud.via();
                 if via != self.sh.status().api_via {
                     self.sh.log(&format!("Uploading through {via}."));
@@ -940,6 +946,9 @@ fn field_loop(sh: Arc<Shared>) {
         let doc = json!({"updated": now_iso(), "fields": rows});
         let _ = write_json(&sh.dir.join("events").join(&code).join("fields.json"), &doc);
         let sig = format!("{code}{}", serde_json::to_string(&rows.iter().map(|r| [&r["field"], &r["match"], &r["state"], &r["phase"]]).collect::<Vec<_>>()).unwrap());
+        if !sent_sig.is_empty() && sig != sent_sig {
+            sh.check_now(); // a match started or ended: look for its score now rather than at the next check
+        }
         let due = sig != sent_sig || sent_at.map_or(true, |t| t.elapsed() > Duration::from_secs(60));
         if !due || Instant::now() < retry_at || sh.status().site != "ok" {
             continue;

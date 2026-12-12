@@ -99,7 +99,7 @@ test("data is sanitized: no coach data, no awards until final", async () => {
   assert.equal(live.extra, undefined);
   assert.equal(live.awards, undefined);
   assert.equal(live.final, undefined);
-  assert.equal(e.DATA.objects.get("events/ACH20269967/live/data.json").httpMetadata.cacheControl, "public, max-age=15");
+  assert.equal(e.DATA.objects.get("events/ACH20269967/live/data.json").httpMetadata.cacheControl, "public, max-age=10");
 
   await call(e, "PUT", "/v1/events/ACH20269967/data", { token: key, body: { ...DATA, final: true } });
   const fin = e.DATA.read("events/ACH20269967/live/data.json");

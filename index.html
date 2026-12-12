@@ -426,7 +426,7 @@ const pull=()=>R.load(d=>{if(d&&d.updated){D=d;checked=Date.now()}render()});
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState=="visible")pull()});
 setInterval(paintLive,30000);
 pull();
-setInterval(pull,60000);
+setInterval(pull,20000);
 };
 </script>
 </body>
