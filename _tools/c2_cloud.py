@@ -51,7 +51,30 @@ def save_config(cfg):
         pass
 
 
+FALLBACK_APIS = ["https://dmvrise-api.odm3productions.workers.dev", "https://dmvrise-results.pages.dev/api"]
+_PREFERRED = {"i": 0}
+
+
 def call(api, method, path, token, body=None, timeout=20, headers=None):
+    """Like _call, but when the main address can't be reached (a venue's web filter blocking
+    blackmathnerd.app, say), tries the same API's other addresses and sticks with the one that works."""
+    bases = [api] + (FALLBACK_APIS if api.rstrip("/") == DEFAULT_API else [])
+    start, err = _PREFERRED["i"] % len(bases), None
+    for i in range(len(bases)):
+        k = (start + i) % len(bases)
+        try:
+            res = _call(bases[k], method, path, token, body, timeout, headers)
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            if isinstance(e, urllib.error.HTTPError):
+                raise
+            err = e
+            continue
+        _PREFERRED["i"] = k
+        return res
+    raise err
+
+
+def _call(api, method, path, token, body=None, timeout=20, headers=None):
     data = json.dumps(body, separators=(",", ":")).encode() if body is not None else None
     r = urllib.request.Request(api.rstrip("/") + path, data=data, method=method)
     r.add_header("User-Agent", UA)

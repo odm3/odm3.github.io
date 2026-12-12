@@ -41,6 +41,8 @@ pub struct Config {
 #[derive(Serialize, Clone, Default)]
 pub struct Status {
     pub version: String,
+    /// The API address in use (the main one, or a fallback when a network filter blocks it).
+    pub api_via: String,
     /// "registering" | "waiting_approval" | "ok" | "removed" | "offline"
     pub site: String,
     pub approval_code: String,
@@ -578,7 +580,14 @@ impl Runner {
         let status = match cloud.status(&self.code) {
             Ok(v) => {
                 self.take_release(&v);
-                self.sh.set(|st| st.claim_blocked = false);
+                let via = cloud.via();
+                if via != self.sh.status().api_via {
+                    self.sh.log(&format!("Uploading through {via}."));
+                }
+                self.sh.set(|st| {
+                    st.claim_blocked = false;
+                    st.api_via = via;
+                });
                 Some(v)
             }
             Err(HttpError::Net(_)) => None,

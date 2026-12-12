@@ -73,7 +73,16 @@ pub fn send_h(
     let resp = rq.send().map_err(|e| HttpError::Net(short_err(&e)))?;
     let status = resp.status().as_u16();
     let text = resp.text().unwrap_or_default();
-    let val: Value = if text.trim().is_empty() { Value::Null } else { serde_json::from_str(&text).unwrap_or(Value::Null) };
+    let val: Value = if text.trim().is_empty() {
+        Value::Null
+    } else {
+        match serde_json::from_str(&text) {
+            Ok(v) => v,
+            // Our servers always answer JSON. Anything else is a captive portal or a network filter's block
+            // page standing in for the real answer: treat it like no connection, so another address is tried.
+            Err(_) => return Err(HttpError::Net(format!("got a web page instead of the server's answer ({status}); a network filter or sign-in page?"))),
+        }
+    };
     if status >= 400 {
         let msg = val
             .get("error")
