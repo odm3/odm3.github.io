@@ -38,12 +38,15 @@ BOOT = r"""<script>
 var C = window.EV_CONFIG || {};
 var PUB = /(^|\.)blackmathnerd\.app$|\.pages\.dev$|\.github\.io$/.test(location.hostname);
 var APP = "__APP__";
+// On the *.pages.dev addresses everything (pages and data) comes from pages.dev, for networks whose
+// filters block blackmathnerd.app: data through the sites' own /data/ pass-through.
+var DEV = /\.pages\.dev$/.test(location.hostname);
 var EV = window.EV = {
   app: APP, ns: "",
-  data: C.data || (PUB ? "__DATA__" : location.origin + "/"),
-  legacy: C.legacy != null ? C.legacy : (PUB ? "__RESULTS__" : ""),
-  results: C.results || (PUB ? "__RESULTS__" : location.origin + "/"),
-  announcer: C.announcer || (PUB ? "__ANNOUNCER__" : location.origin + "/announcer/"),
+  data: C.data || (DEV ? location.origin + "/data/" : PUB ? "__DATA__" : location.origin + "/"),
+  legacy: C.legacy != null ? C.legacy : (DEV ? "https://dmvrise-results.pages.dev/" : PUB ? "__RESULTS__" : ""),
+  results: C.results || (DEV ? "https://dmvrise-results.pages.dev/" : PUB ? "__RESULTS__" : location.origin + "/"),
+  announcer: C.announcer || (DEV ? "https://dmvrise-announce.pages.dev/" : PUB ? "__ANNOUNCER__" : location.origin + "/announcer/"),
   liveUrl: function () { return "live.json"; }
 };
 EV.base = APP == "announcer" ? EV.announcer : EV.results;

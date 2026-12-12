@@ -290,6 +290,11 @@ def build(c2, seeded=None):
                       "rs": rs, "bs": bs})
     elims.sort(key=lambda e: (rorder.get(e["round"], 9), e["series"] or 0, e["game"] or 0))
     out = {"scores": scores, "alliance": ar, "solo": sr, "teams": teams, "elims": elims}
+    if CLOUD["c"]:  # the event's name and first day, so the site lists it by name before the schedule exists
+        ev = c2.get("/api/event") or {}
+        days = sorted(m["scheduledAt"] for m in matches if m.get("scheduledAt"))
+        day = datetime.fromisoformat(days[0].replace("Z", "+00:00")).astimezone().strftime("%Y-%m-%d") if days else ""
+        out["event"] = {"title": ev.get("name") or "", "date": day}
     if PUBLISH_AWARDS["on"]:
         out["awards"] = [{"name": w.get("name", ""), "category": w.get("category", ""), "teams": w.get("teams") or []}
                          for w in (c2.get("/api/awards") or []) if w.get("teams")]

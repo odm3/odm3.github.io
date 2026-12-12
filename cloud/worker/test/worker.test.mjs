@@ -325,3 +325,17 @@ test("a machine left waiting from before C2 proof was turned on is approved auto
   assert.equal(me.body.pending, undefined);
   assert.equal(me.body.name, "Oscar MacBook");
 });
+
+test("the event name sent with scores lists the event by name before its schedule exists", async () => {
+  const e = env();
+  const key = await newEvent(e, "ACH9");
+  e.DATA.objects.delete("events/ACH9/meta.json");
+  await call(e, "PUT", "/v1/events/ACH9/data", { token: key, body: { ...DATA, event: { title: "Spring Fling", date: "2027-02-20" } } });
+  const m = e.DATA.read("events/ACH9/meta.json");
+  assert.equal(m.title, "Spring Fling");
+  assert.equal(m.date, "2027-02-20");
+  assert.equal(e.DATA.read("events/ACH9/live/data.json").event, undefined);
+  await call(e, "PUT", "/v1/events/ACH9/schedule", { token: key, body: SCHEDULE });
+  await call(e, "PUT", "/v1/events/ACH9/data", { token: key, body: { ...DATA, scores: {}, event: { title: "Other" } } });
+  assert.equal(e.DATA.read("events/ACH9/meta.json").title, "Route 1 Rumble");
+});

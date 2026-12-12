@@ -166,7 +166,16 @@ pub fn build(c2: &C2, cache: &mut ScoreCache, seeded: &Map<String, Value>, award
         .collect();
     elims.sort_by_key(|e| (rorder(s(e, "round")), e["series"].as_i64().unwrap_or(0), e["game"].as_i64().unwrap_or(0)));
 
-    let mut out = json!({"scores": scores, "alliance": alliance, "solo": solo, "teams": teams, "elims": elims});
+    // The event's name and first match day, so the site can list it by name before the schedule is published.
+    let ev = c2.get("/api/event").unwrap_or(Value::Null);
+    let day = matches
+        .iter()
+        .filter_map(|m| parse_local(s(m, "scheduledAt")))
+        .min()
+        .map(|d| d.format("%Y-%m-%d").to_string())
+        .unwrap_or_default();
+    let mut out = json!({"scores": scores, "alliance": alliance, "solo": solo, "teams": teams, "elims": elims,
+                         "event": {"title": s(&ev, "name"), "date": day}});
     if awards {
         let aw: Vec<Value> = arr(c2.get("/api/awards"))?
             .iter()

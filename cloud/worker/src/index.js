@@ -512,9 +512,17 @@ async function route(request, env) {
       return json({ ...claimed, ok: true, matches: s.raw.split("|").length });
     }
     if (kind === "data") {
-      const d = cleanData(await readBody(request, LIMITS.data));
+      const body = await readBody(request, LIMITS.data);
+      const d = cleanData(body);
       let meta = await getJson(env, `events/${code}/meta.json`);
       if (!meta) meta = await updateMeta(env, code, { publisher: by }); // a registered machine's first upload lists the event
+      // The event's name and date ride along with scores, so the event is listed by name before its schedule
+      // is published. The schedule's own title wins once it exists.
+      const ev = obj(body.event);
+      const evTitle = str(ev.title, 100), evDate = /^\d{4}-\d{2}-\d{2}$/.test(ev.date) ? ev.date : "";
+      if ((evTitle && !meta.title) || (evDate && !meta.date)) {
+        meta = await updateMeta(env, code, { title: meta.title ? undefined : evTitle, date: meta.date ? undefined : evDate });
+      }
       if (meta.status === "final" && !d.final) {
         // Final results (with awards) are never overwritten by a publisher that's still running in live mode.
         if (url.searchParams.get("reopen") !== "1") {

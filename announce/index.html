@@ -125,12 +125,15 @@ button#follow[aria-pressed=true]::before{content:"";display:inline-block;width:9
 var C = window.EV_CONFIG || {};
 var PUB = /(^|\.)blackmathnerd\.app$|\.pages\.dev$|\.github\.io$/.test(location.hostname);
 var APP = "announcer";
+// On the *.pages.dev addresses everything (pages and data) comes from pages.dev, for networks whose
+// filters block blackmathnerd.app: data through the sites' own /data/ pass-through.
+var DEV = /\.pages\.dev$/.test(location.hostname);
 var EV = window.EV = {
   app: APP, ns: "",
-  data: C.data || (PUB ? "https://data.blackmathnerd.app/" : location.origin + "/"),
-  legacy: C.legacy != null ? C.legacy : (PUB ? "https://results.blackmathnerd.app/" : ""),
-  results: C.results || (PUB ? "https://results.blackmathnerd.app/" : location.origin + "/"),
-  announcer: C.announcer || (PUB ? "https://announcer.blackmathnerd.app/" : location.origin + "/announcer/"),
+  data: C.data || (DEV ? location.origin + "/data/" : PUB ? "https://data.blackmathnerd.app/" : location.origin + "/"),
+  legacy: C.legacy != null ? C.legacy : (DEV ? "https://dmvrise-results.pages.dev/" : PUB ? "https://results.blackmathnerd.app/" : ""),
+  results: C.results || (DEV ? "https://dmvrise-results.pages.dev/" : PUB ? "https://results.blackmathnerd.app/" : location.origin + "/"),
+  announcer: C.announcer || (DEV ? "https://dmvrise-announce.pages.dev/" : PUB ? "https://announcer.blackmathnerd.app/" : location.origin + "/announcer/"),
   liveUrl: function () { return "live.json"; }
 };
 EV.base = APP == "announcer" ? EV.announcer : EV.results;
